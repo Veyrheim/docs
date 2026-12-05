@@ -9,16 +9,21 @@ The `veyrheim-cli` crate provides the `veyrheim` binary. Use it to create projec
 
 Veyrheim distributes the `veyrheim` binary as prebuilt archives on [GitHub Releases](https://github.com/Veyrheim/veyrheim/releases) under `cli-v*` tags. The `veyrheim-cli` crate sets `publish = false`, so it is not on crates.io.
 
-On macOS and Linux, install the latest release with `scripts/install.sh`:
+On macOS and Linux, install the latest release with the installer script:
 
 ```bash
-curl -fsSL https://raw.githubusercontent.com/Veyrheim/veyrheim/main/scripts/install.sh | sh
+curl -fsSL https://veyrheim.vercel.app/install.sh | sh
 ```
 
-The installer checks the archive against `SHA256SUMS.txt` and places `veyrheim` in `$HOME/.local/bin`. Set `VEYRHEIM_INSTALL_DIR` to change the target directory, or set `VEYRHEIM_VERSION` to install a pinned release tag:
+Once the custom domain is active, the site will serve the same installer at `https://veyrheim.dev/install.sh`.
+
+The installer checks the archive against `SHA256SUMS.txt` and places `veyrheim` in `$HOME/.local/bin`. Set `VEYRHEIM_INSTALL_DIR` to change the target directory. To install a pinned release tag, set `VEYRHEIM_VERSION` or pass the tag as a script argument:
 
 ```bash
-curl -fsSL https://raw.githubusercontent.com/Veyrheim/veyrheim/main/scripts/install.sh | VEYRHEIM_VERSION=cli-v0.1.0 sh
+curl -fsSL https://veyrheim.vercel.app/install.sh | VEYRHEIM_VERSION=cli-v0.1.0 sh
+
+# Or pass the release tag as a script argument
+curl -fsSL https://veyrheim.vercel.app/install.sh | sh -s -- cli-v0.1.0
 ```
 
 On Windows, download the `x86_64-pc-windows-msvc` ZIP archive from [GitHub Releases](https://github.com/Veyrheim/veyrheim/releases) and extract `veyrheim.exe` into a directory on your `PATH`.

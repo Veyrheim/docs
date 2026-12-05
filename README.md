@@ -32,6 +32,8 @@ pnpm run build        # Build the static export into out/
 
 This site uses Next.js static export (`output: 'export'` in `next.config.mjs`) and deploys on Vercel from the `main` branch. Connect `Veyrheim/docs` to a Vercel project using the default Next.js preset and set `NEXT_PUBLIC_SITE_URL=https://veyrheim.dev`.
 
+`public/install.sh` and `vercel.json` serve the CLI installer at `/install.sh` and `/install` as `text/plain; charset=utf-8`.
+
 ## Related repositories
 
 - [Veyrheim/veyrheim](https://github.com/Veyrheim/veyrheim) holds the Rust Cargo workspace, `examples/bookstore`, and `docs/adr`.
