@@ -18,8 +18,8 @@ const jetbrains = JetBrains_Mono({
 export const metadata: Metadata = {
   metadataBase: new URL(process.env.NEXT_PUBLIC_SITE_URL ?? 'https://veyrheim.dev'),
   title: {
-    default: 'Veyrheim — Compile-Time JSON-LD / Hydra REST Framework for Rust',
-    template: '%s — Veyrheim',
+    default: 'Veyrheim | Compile-time JSON-LD and Hydra REST framework for Rust',
+    template: '%s | Veyrheim',
   },
   description:
     'A compile-time JSON-LD and Hydra REST API framework for Rust.',

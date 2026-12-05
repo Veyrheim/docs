@@ -19,6 +19,10 @@ export function baseOptions(): BaseLayoutProps {
         active: 'nested-url',
       },
       {
+        text: 'Installation',
+        url: '/docs/installation',
+      },
+      {
         text: 'Quickstart',
         url: '/docs/quickstart',
       },

@@ -18,8 +18,8 @@ export async function GET(_req: Request, { params }: RouteContext<'/og/docs/[...
           flexDirection: 'column',
           width: '100%',
           height: '100%',
-          backgroundColor: '#0E161E',
-          color: '#F4F6F9',
+          backgroundColor: '#110E0B',
+          color: '#F5EFE6',
           padding: '64px 76px',
           borderTop: '8px solid #C8923E',
           fontFamily: 'sans-serif',
@@ -41,7 +41,7 @@ export async function GET(_req: Request, { params }: RouteContext<'/og/docs/[...
           >
             <path
               d="M9 14.5L18 9.5V25.73L32 42.47L46 25.73V9.5L55 14.5V29L32 56.5L9 29V14.5Z"
-              fill="#F4F6F9"
+              fill="#F5EFE6"
             />
             <path d="M32 7L41.2 24L32 35L22.8 24L32 7Z" fill="#DFA852" />
           </svg>
@@ -50,7 +50,7 @@ export async function GET(_req: Request, { params }: RouteContext<'/og/docs/[...
               fontSize: '34px',
               fontWeight: 700,
               letterSpacing: '-0.03em',
-              color: '#F4F6F9',
+              color: '#F5EFE6',
             }}
           >
             {appName}
@@ -63,8 +63,8 @@ export async function GET(_req: Request, { params }: RouteContext<'/og/docs/[...
               letterSpacing: '0.08em',
               textTransform: 'uppercase',
               color: '#DFA852',
-              backgroundColor: '#15202B',
-              border: '1px solid #273849',
+              backgroundColor: '#181410',
+              border: '1px solid #332A20',
               borderRadius: '4px',
               padding: '8px 14px',
             }}
@@ -88,7 +88,7 @@ export async function GET(_req: Request, { params }: RouteContext<'/og/docs/[...
               fontWeight: 700,
               lineHeight: 1.1,
               letterSpacing: '-0.03em',
-              color: '#F4F6F9',
+              color: '#F5EFE6',
             }}
           >
             {page.data.title}
@@ -98,7 +98,7 @@ export async function GET(_req: Request, { params }: RouteContext<'/og/docs/[...
               style={{
                 fontSize: '28px',
                 lineHeight: 1.45,
-                color: '#A3B6C9',
+                color: '#B8AA96',
                 maxWidth: '940px',
               }}
             >
@@ -112,10 +112,10 @@ export async function GET(_req: Request, { params }: RouteContext<'/og/docs/[...
             display: 'flex',
             alignItems: 'center',
             justifyContent: 'space-between',
-            borderTop: '1px solid #273849',
+            borderTop: '1px solid #332A20',
             paddingTop: '24px',
             fontSize: '20px',
-            color: '#7C92A8',
+            color: '#857867',
           }}
         >
           <span>Compile-time JSON-LD &amp; Hydra REST Framework for Rust</span>
