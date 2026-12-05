@@ -40,7 +40,7 @@ cargo install --path crates/veyrheim-cli --locked
 cargo run -p veyrheim-cli -- list
 ```
 
-Run `veyrheim list` to print all 41 commands grouped across seven namespaces (General, Lifecycle, Inspection & Debug, Make, Database, Migrations, and Codegen):
+Run bare `veyrheim`, `veyrheim list`, or `veyrheim --help` to print all 41 commands grouped under seven headings in alphabetical order within each group. The groups are General (4), Lifecycle (4), Inspection & Debug (8), Make (13), Database (5), Migrations (6), and Codegen (1).
 
 ```bash
 veyrheim list
@@ -48,10 +48,21 @@ veyrheim list
 
 Every namespaced command uses colon syntax such as `route:list`, `make:resource`, and `migrations:migrate`. Each colon command also accepts a kebab-case alias (`route-list`, `make-resource`, `migrations-migrate`). Several commands register shorter aliases too, such as `dev` for `serve`, `check` for `doctor`, `debug:router` for `route:list`, and `debug:container` for `debug:state`.
 
-Commands with optional arguments prompt you interactively when stdin and stdout are attached to a terminal. Pass the global `-n` or `--no-interaction` flag in scripts and CI to skip all prompts and use defaults, or fail when required values are missing:
+The CLI resolves colon-segment and namespace prefix abbreviations before command parsing:
+
+- **Unambiguous abbreviations.** Shortcuts that match one command run directly. For example, `r:l` resolves to `route:list`, `ma:r` resolves to `make:resource`, `db:s:v` resolves to `db:schema:validate`, `mig:m` resolves to `migrations:migrate`, `g:t` resolves to `generate:ts`, and `db:schema` resolves to `db:schema:validate`.
+- **Ambiguous prefixes.** Prefixes that match more than one command list the matching commands in alphabetical order. Examples include `m:r` (`make:resource` and `migrations:rollback`), `make:` (all 13 `make:*` commands), and `db` (all 5 `db:*` commands). On a TTY, the CLI opens an interactive selector. In non-interactive mode, it exits with an error.
+- **Typo suggestions.** Close misspellings such as `make:resorce` display up to three suggestions. On a TTY, you can select a command or choose **Cancel** to exit with code `130`. In non-interactive mode, the CLI prints a `Did you mean:` error and exits.
+
+The root `veyrheim` binary accepts four global flags:
+
+- `-n` or `--no-interaction` disables interactive prompts and uses defaults, or fails when required values are missing.
+- `-y` or `--yes` accepts staged file edit previews automatically while keeping interactive wizard prompts active.
+- `--color <auto|always|never>` controls ANSI color output. It defaults to `auto` and honors `NO_COLOR`, `CLICOLOR=0`, and `CLICOLOR_FORCE`.
+- `--no-color` disables ANSI color output and is equivalent to `--color never`. Both `--no-color` and `--format json` emit zero ANSI escape sequences.
 
 ```bash
-veyrheim -n new acme-api --db sqlite
+veyrheim -n --no-color new acme-api --db sqlite
 ```
 
 ## Project lifecycle
@@ -207,7 +218,7 @@ veyrheim cache:purge /api/books /api/books/1 --url http://127.0.0.1:6081
 
 The `make:*` namespace includes 13 generators for resources, ORM modules, handlers, security components, tests, seeders, and migrations.
 
-`make:resource`, `make:entity`, `make:provider`, `make:processor`, and `make:authenticator` prompt interactively in a terminal when required options are omitted. Pass `-n` or `--no-interaction` to skip prompts.
+All 13 `make:*` commands, `migrations:generate`, `new`, and `completions` accept omitted positional arguments and prompt only for missing values on a TTY. Prompts use `inquire` with fuzzy tab-completion backed by `ProjectIndex`, which parses `src/` with `syn` without compiling. Press `Esc` or `Ctrl-C` at any prompt to cancel cleanly with exit code `130`. Pass `-n` or `--no-interaction` in scripts and CI to skip prompts.
 
 `make:resource`, `make:voter`, `make:authenticator`, and `make:hook` automatically update `src/lib.rs`. Each command adds `pub mod ...;` and inserts the builder call before `.build()` on `App::new()`. Wiring is idempotent. Pass `--no-wire` on any of these four commands to leave `src/lib.rs` untouched. If `src/lib.rs` does not contain an `App::new()` builder chain, the CLI prints manual wiring instructions instead.
 
@@ -215,17 +226,17 @@ The `make:*` namespace includes 13 generators for resources, ORM modules, handle
 | --- | --- | --- | --- |
 | `make:resource [name]` | `src/<snake>/` | Yes (`--no-wire`) | `--path`, `--operations`, `--fields`, `--security`, `--dir`, `--force` |
 | `make:entity [name]` | `src/<snake>/entity/mod.rs` | No | `--table`, `--fields`, `--belongs-to` (repeatable), `--dir`, `--force` |
-| `make:mapper <name>` | `src/<snake>/mapper/mod.rs` | No | `--fields`, `--dir`, `--force` |
+| `make:mapper [name]` | `src/<snake>/mapper/mod.rs` | No | `--fields`, `--dir`, `--force` |
 | `make:provider [name]` | `src/<snake>/provider/<stem>.rs` | No | `--resource`, `--kind` (`item`, `collection`, `subresource`), `--uri-var`, `--state`, `--dir`, `--force` |
 | `make:processor [name]` | `src/<snake>/processor/<stem>.rs` | No | `--resource`, `--kind` (`create`, `update`, `delete`, `custom`, `messenger`), `--input`, `--output`, `--state`, `--dir`, `--force` |
-| `make:dto <name>` | `src/dto/<snake>.rs` | No | `--kind` (`input`, `output`, or `both`, default `both`), `--fields`, `--dir`, `--force` |
-| `make:voter <name>` | `src/<snake>.rs` | Yes (`--no-wire`) | `--resource`, `--attribute` (default `RESOURCE_EDIT`), `--dir`, `--force` |
+| `make:dto [name]` | `src/dto/<snake>.rs` | No | `--kind` (`input`, `output`, or `both`, default `both`), `--fields`, `--dir`, `--force` |
+| `make:voter [name]` | `src/<snake>.rs` | Yes (`--no-wire`) | `--resource`, `--attribute` (default `RESOURCE_EDIT`), `--dir`, `--force` |
 | `make:authenticator [name]` | `src/<snake>.rs` | Yes (`--no-wire`) | `--kind` (`jwt`, `api-key`, `bearer`), `--dir`, `--force` |
-| `make:hook <name>` | `src/<snake>.rs` | Yes (`--no-wire`) | `--dir`, `--force` |
-| `make:filter <name>` | `src/filters/<snake>.rs` | No | `--param` (default `q`), `--value-type` (default `String`), `--dir`, `--force` |
-| `make:test <resource>` | `tests/<snake>_http.rs` | No | `--path`, `--dir` (default `tests`), `--force` |
-| `make:seeder <name>` | `seeds/<ts>_<snake>.sql` | No | `--sql`, `--rust` (`src/seeders/<snake>.rs`), `--table`, `--dir`, `--seeds-dir`, `--force` |
-| `make:migration <name>` | `migrations/<ts>_<name>.sql` | No | `--dir`, `--project-dir`, `-p` or `--package` |
+| `make:hook [name]` | `src/<snake>.rs` | Yes (`--no-wire`) | `--dir`, `--force` |
+| `make:filter [name]` | `src/filters/<snake>.rs` | No | `--param` (default `q`), `--value-type` (default `String`), `--dir`, `--force` |
+| `make:test [resource]` | `tests/<snake>_http.rs` | No | `--path`, `--dir` (default `tests`), `--force` |
+| `make:seeder [name]` | `seeds/<ts>_<snake>.sql` | No | `--sql`, `--rust` (`src/seeders/<snake>.rs`), `--table`, `--dir`, `--seeds-dir`, `--force` |
+| `make:migration [name]` | `migrations/<ts>_<name>.sql` | No | `--dir`, `--project-dir`, `-p` or `--package` |
 
 Every `make:*` command also accepts its kebab-case alias (for example `make-resource` and `make-voter`).
 
@@ -275,6 +286,33 @@ veyrheim make:test Article
 veyrheim make:seeder Articles --sql --table articles
 ```
 
+### Interactive field wizard
+
+When you omit `--fields` on a TTY, `make:resource`, `make:entity`, and `make:dto` open an interactive field wizard. The wizard prompts field by field until you press `Enter` on an empty field name.
+
+Type `?` at the field type prompt to print the 15 built-in type aliases and their Rust types: `string`, `uuid`, `i32`, `i64`, `u32`, `u64`, `f64`, `decimal`, `bool`, `json`, `array`, `datetime`, `date`, `relation`, and `embedded`. Common synonyms such as `text`, `int`, `boolean`, and `timestamp` also resolve to their built-in types.
+
+When you choose `relation` or `embedded`, the wizard prompts for the target resource with fuzzy completion from `ProjectIndex` and emits `Iri<Target>` or `Embedded<Target>`. Each field also prompts for nullability and wraps nullable fields in `Option<T>`.
+
+### Updating existing slices in place
+
+When `make:resource` targets an existing `src/<snake>/mod.rs` or `make:entity` targets an existing `src/<snake>/entity/mod.rs` without `--force`, the CLI enters update mode instead of failing or overwriting existing code.
+
+The updater parses existing files with `syn` and appends only new fields idempotently across four places:
+
+- The `#[derive(ApiResource)]` struct in `src/<snake>/mod.rs`. The updater also inserts missing `chrono`, `rust_decimal::Decimal`, `uuid::Uuid`, `veyrheim::Iri`, and `veyrheim::Embedded` imports.
+- The SeaORM `DeriveEntityModel` entity in `src/<snake>/entity/mod.rs`, including `#[sea_orm(column_type = "Decimal(Some((19, 4)))")]` column attributes and `belongs_to` `Relation` variants.
+- The mapper in `src/<snake>/mapper/mod.rs` (`to_<snake>()` and `<snake>_column()`).
+- The ORM create and update processors (`ActiveModel` `Set(...)` entries).
+
+### Staged diff previews and follow-up actions
+
+Every `make:*` command stages file creations, in-place modifications, and `src/lib.rs` wiring edits in a `FileEditPlan` before touching disk.
+
+On a TTY without `-y` or `--yes`, the CLI prints a summary table and unified diffs and asks for confirmation before writing. The CLI never overwrites existing creation targets unless you pass `--force`. Pass `-y` or `--yes` to accept previews automatically while keeping interactive wizard prompts enabled.
+
+After `make:resource` or `make:entity` finishes interactively, the CLI offers follow-up actions: **Done** (default), `migrations:diff`, `make:migration`, `make:test`, or `make:seeder`.
+
 ## Database and SQL migrations
 
 Database (`db:*`) and migration (`migrations:*`) commands work against file-backed SQLite (`sqlite:`), PostgreSQL (`postgres://` or `postgresql://`), and MySQL or MariaDB (`mysql://` or `mariadb://`). Both namespaces reject in-memory SQLite (`:memory:`) URLs.
@@ -301,12 +339,17 @@ All `db:*` and database-connected `migrations:*` commands also accept `-p` or `-
 
 | Command | Aliases | Purpose and key flags |
 | --- | --- | --- |
-| `veyrheim migrations:generate <name>` | `migrations-generate`, `migration:generate` | Creates a timestamped `migrations/<YYYYMMDDHHMMSS>_<snake_name>.sql` file with `-- migrate:up` and `-- migrate:down` markers (equivalent to `make:migration`). Supports `--dir`. |
+| `veyrheim migrations:generate [name]` | `migrations-generate`, `migration:generate` | Creates a timestamped `migrations/<YYYYMMDDHHMMSS>_<snake_name>.sql` file with `-- migrate:up` and `-- migrate:down` markers (equivalent to `make:migration`). Supports `--dir`. |
 | `veyrheim migrations:diff [name]` | `migrations-diff`, `migration:diff` | Compares SeaORM entities in `src/` against the live database and writes a migration with dialect-specific `CREATE TABLE` and `ALTER TABLE ... ADD COLUMN` SQL (default name `schema_diff`). Supports `--dir` and `--dry-run`. |
 | `veyrheim migrations:migrate` | `migrations-migrate`, `migration:up` | Applies pending migrations in ascending version order, each inside a transaction. Supports `--dir`, `--steps <n>`, and `--dry-run`. |
 | `veyrheim migrations:rollback` | `migrations-rollback`, `migration:down` | Reverts applied migrations in reverse version order. Supports `--dir`, `--steps <n>` (default `1`), and `--dry-run`. Fails if a migration lacks rollback SQL. |
 | `veyrheim migrations:status` | `migrations-status`, `migration:status` | Lists every migration as `applied`, `pending`, `mismatch`, or `missing_file`. Supports `--dir` and `--format table` or `--format json`. |
 | `veyrheim migrations:fresh` | `migrations-fresh`, `migration:fresh` | Drops all user tables (or resets PostgreSQL's `public` schema) and re-applies all migrations from scratch. Requires `--force`. Supports `--dir`, `--seed`, and `--seeds-dir`. |
+
+`migrations:diff` and `db:schema:validate` map SeaORM Rust column types to backend-specific SQL types:
+
+- `Uuid` maps to `TEXT` on SQLite, `UUID` on PostgreSQL, and `BINARY(16)` on MySQL.
+- `Decimal` fields annotated with `#[sea_orm(column_type = "Decimal(Some((19, 4)))")]` map to `TEXT` on SQLite and `DECIMAL(19, 4)` on PostgreSQL and MySQL.
 
 Run these commands for a standard database setup and migration flow:
 
@@ -389,17 +432,21 @@ The generated TypeScript SDK handles these details automatically:
 
 ### `veyrheim completions`
 
-`veyrheim completions` (alias `completion`) prints shell completion scripts to stdout for `bash`, `zsh`, `fish`, `elvish`, and `powershell` (also `ps` and `pwsh`).
+`veyrheim completions [shell]` (alias `completion`) generates dynamic `COMPLETE=<shell>` registration by default for `bash`, `zsh`, `fish`, `elvish`, and `powershell` (also `ps` and `pwsh`). Dynamic completion reads `ProjectIndex` to complete live resource names, entity names, and route paths without compiling your project.
+
+Pass `--install` to append the registration snippet idempotently to your default shell RC file (`~/.bashrc`, `~/.zshrc`, `~/.config/fish/config.fish`, `~/.config/elvish/rc.elv`, or the PowerShell profile). Pass `--static` to emit an offline static completion script instead.
 
 ```bash title="Install shell completions" lineNumbers
-# Zsh
-veyrheim completions zsh > ~/.zfunc/_veyrheim
+# Install dynamic completions into your shell RC file
+veyrheim completions zsh --install
+veyrheim completions bash --install
+veyrheim completions fish --install
 
-# Bash
-veyrheim completions bash > ~/.local/share/bash-completion/completions/veyrheim
+# Print the dynamic registration script to stdout
+veyrheim completions zsh
 
-# Fish
-veyrheim completions fish > ~/.config/fish/completions/veyrheim.fish
+# Emit an offline static completion script
+veyrheim completions zsh --static > ~/.zfunc/_veyrheim
 ```
 
 ## Next steps

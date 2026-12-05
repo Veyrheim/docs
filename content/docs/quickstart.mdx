@@ -275,6 +275,16 @@ make dev
 - `GET http://127.0.0.1:3000/api/quotes` serves the non-SQL `FeaturedQuote` collection.
 - `GET http://127.0.0.1:3000/api/book-statuses` serves the zero-config `BookStatus` enum resource.
 
+`examples/bookstore` loads `DATABASE_URL` from `.env.local` and `.env` with `dotenvy` (`bookstore::load_env()`), validates it with `bookstore::validate_database_url()`, and rejects `:memory:` SQLite URLs. Its `.env.example` defaults to `DATABASE_URL=sqlite://bookstore.sqlite?mode=rwc`.
+
+To run the full workspace test suite against PostgreSQL 17 and MySQL 8.4 containers defined in `compose.yaml`, start the databases and run `make test-db`:
+
+```bash
+make db-up
+make test-db
+make db-down
+```
+
 ## Next steps
 
 <Cards>

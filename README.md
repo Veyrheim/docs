@@ -24,7 +24,10 @@ pnpm run build        # Build the static export into out/
 ## Content layout
 
 - `content/docs/index.mdx` and `content/docs/quickstart.mdx` cover getting started.
-- `content/docs/guides/` covers the data layer, Hydra and OpenAPI, security and hooks, and HTTP caching.
+- `content/docs/core/` covers API resources, operations, and state providers and processors.
+- `content/docs/data/` covers filters and sorting, pagination, relations and subresources, and validation.
+- `content/docs/hypermedia/` covers JSON-LD, Hydra, OpenAPI 3.1, and interactive documentation UIs.
+- `content/docs/production/` covers authentication and security, lifecycle hooks and extensibility, and HTTP caching.
 - `content/docs/tooling/` covers `veyrheim-test`, `veyrheim-cli`, and HTTP benchmarks.
 - `content/docs/architecture/` covers the workspace overview and the Architecture Decision Records index.
 

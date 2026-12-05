@@ -69,6 +69,8 @@ pub struct Book {
 `veyrheim make:resource` and `veyrheim make:entity` always generate a time-ordered UUID v7 primary key (`id: Uuid`, allocated with `Uuid::now_v7()`). Time-ordered UUIDs stay globally unique and work as monotonic keys for cursor pagination.
 </Callout>
 
+When a resource includes a `rust_decimal::Decimal` field, `veyrheim make:resource` and `veyrheim make:entity` annotate the corresponding SeaORM column with `#[sea_orm(column_type = "Decimal(Some((19, 4)))")]`. Call `.normalize()` on `Decimal` values in your mapper (for example `model.price.normalize()`) so JSON-LD decimal strings stay consistent across SQLite, PostgreSQL, and MySQL.
+
 ## Struct-level attributes
 
 You can configure resource metadata, defaults, filters, caching, and security inside `#[api(...)]` on the struct:

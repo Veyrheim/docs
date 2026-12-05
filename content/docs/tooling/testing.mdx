@@ -183,9 +183,33 @@ client
     .assert_matches_resource_schema::<FeaturedQuote>();
 ```
 
+## Testing across SQLite, PostgreSQL, and MySQL
+
+Generated projects and `examples/bookstore` always run against file-backed SQLite, PostgreSQL, or MySQL databases and reject `:memory:` SQLite URLs.
+
+In projects created with `veyrheim new`:
+
+- SQLite projects create a temporary `.sqlite` file per test inside `tests/api_test.rs` instead of `:memory:`.
+- PostgreSQL (`--db postgres`) and MySQL (`--db mysql`) projects include a matching `compose.yaml` (`postgres:17` on port `5432` or `mysql:8.4` on port `3306`), and `tests/api_test.rs` reads `TEST_DATABASE_URL` first and then `DATABASE_URL`.
+
+Start the database container and run the generated integration suite:
+
+```bash title="Run tests in a generated PostgreSQL or MySQL project" lineNumbers
+docker compose up -d --wait
+cargo test
+```
+
+Inside the `Veyrheim/veyrheim` workspace, `compose.yaml` defines PostgreSQL 17 on port `54329` and MySQL 8.4 on port `33069`. Start both containers with `make db-up`. Run all workspace tests, including the `#[ignore]` PostgreSQL (`TEST_POSTGRES_URL`) and MySQL (`TEST_MYSQL_URL`) suites, with `make test-db`. Stop and remove the containers with `make db-down`:
+
+```bash title="Run the workspace multi-database test suite" lineNumbers
+make db-up
+make test-db
+make db-down
+```
+
 ## Generating integration tests
 
-Run `veyrheim make:test Book` to scaffold a SeaORM integration test file at `tests/book_http.rs`.
+Run `veyrheim make:test Book` to scaffold a SeaORM integration test file at `tests/book_http.rs`. Omit the resource name on a TTY (`veyrheim make:test`) to pick a resource interactively from `ProjectIndex`.
 
 ## Next steps
 
