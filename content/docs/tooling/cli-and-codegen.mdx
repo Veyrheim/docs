@@ -3,17 +3,35 @@ title: CLI Console & Code Generation
 description: Create projects, run the hot-reload dev server, inspect routes and security, generate modules, manage SQL migrations, and emit TypeScript SDKs with veyrheim-cli.
 ---
 
-The `veyrheim-cli` crate installs the `veyrheim` binary. Use it to create projects, run a hot-reload development server, inspect compiled applications, generate Rust modules, manage databases and SQL migrations, and emit TypeScript SDKs.
+The `veyrheim-cli` crate provides the `veyrheim` binary. Use it to create projects, run a hot-reload development server, inspect compiled applications, generate Rust modules, manage databases and SQL migrations, and emit TypeScript SDKs.
 
 ## Installation and command overview
 
-Install `veyrheim-cli` from crates.io, or run it from a local checkout of [`Veyrheim/veyrheim`](https://github.com/Veyrheim/veyrheim):
+Veyrheim distributes the `veyrheim` binary as prebuilt archives on [GitHub Releases](https://github.com/Veyrheim/veyrheim/releases) under `cli-v*` tags. The `veyrheim-cli` crate sets `publish = false`, so it is not on crates.io.
+
+On macOS and Linux, install the latest release with `scripts/install.sh`:
 
 ```bash
-cargo install veyrheim-cli
+curl -fsSL https://raw.githubusercontent.com/Veyrheim/veyrheim/main/scripts/install.sh | sh
+```
 
-# Or from a local checkout of Veyrheim/veyrheim
-cargo install --path crates/veyrheim-cli
+The installer checks the archive against `SHA256SUMS.txt` and places `veyrheim` in `$HOME/.local/bin`. Set `VEYRHEIM_INSTALL_DIR` to change the target directory, or set `VEYRHEIM_VERSION` to install a pinned release tag:
+
+```bash
+curl -fsSL https://raw.githubusercontent.com/Veyrheim/veyrheim/main/scripts/install.sh | VEYRHEIM_VERSION=cli-v0.1.0 sh
+```
+
+On Windows, download the `x86_64-pc-windows-msvc` ZIP archive from [GitHub Releases](https://github.com/Veyrheim/veyrheim/releases) and extract `veyrheim.exe` into a directory on your `PATH`.
+
+To build from a local checkout of [`Veyrheim/veyrheim`](https://github.com/Veyrheim/veyrheim), run `make install-cli` or install the binary with Cargo:
+
+```bash
+make install-cli
+
+# Equivalent Cargo command
+cargo install --path crates/veyrheim-cli --locked
+
+# Run from the checkout without installing
 cargo run -p veyrheim-cli -- list
 ```
 

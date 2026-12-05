@@ -9,32 +9,34 @@ runtime request overhead remains close to hand-written HTTP handlers.
 ## Running the benchmark suite
 
 The [framework repository](https://github.com/Veyrheim/veyrheim) includes a Criterion benchmark suite in
-[`crates/veyrheim-http/benches/http_overhead.rs`](https://github.com/Veyrheim/veyrheim/blob/main/crates/veyrheim-http/benches/http_overhead.rs) comparing a full Veyrheim `App` against a
-hand-written raw HTTP router serving identical JSON-LD / Hydra payloads from an in-memory store
-(isolating framework overhead from SQL or network latency):
+[`crates/veyrheim-http/benches/http_overhead.rs`](https://github.com/Veyrheim/veyrheim/blob/main/crates/veyrheim-http/benches/http_overhead.rs). It compares a full Veyrheim `App` against a
+hand-written raw HTTP router that serves identical JSON-LD and Hydra payloads from an in-memory store.
+Because data stays in memory, the suite isolates framework overhead from SQL and network latency.
+
+Run the full suite with `make bench`, or run a quick pass with Cargo:
 
 ```bash
 # Full Criterion statistical benchmark run
 make bench
 
-# Quick pass (~5 seconds)
-make bench-quick
+# Quick pass via Cargo
+cargo bench -p veyrheim-http --bench http_overhead --all-features -- --quick
 ```
 
 ## Workloads measured
 
-1. **`get_item`** (`GET /items/{id}`) — single JSON-LD item envelope.
+1. **`get_item`** (`GET /items/{id}`). Single JSON-LD item envelope.
    - `raw_http_router`: path UUID extraction and manual JSON-LD object serialization.
    - `veyrheim_jsonld`: full RFC 9110 `Accept` content negotiation, security and hook checks,
      `ItemProvider` dispatch, typed `ReadDto` and JSON-LD envelope serialization, and Hydra `Link`
      header injection.
-2. **`get_collection_30`** (`GET /items?page=1&itemsPerPage=30`) — paginated `hydra:Collection` of
+2. **`get_collection_30`** (`GET /items?page=1&itemsPerPage=30`). Paginated `hydra:Collection` of
    30 items.
    - `raw_http_router`: manual JSON-LD collection construction.
    - `veyrheim_hydra_collection`: query string parsing, filter, order, and pagination extraction,
      `CollectionProvider` dispatch, 30-item JSON-LD normalization, and `hydra:view` and
      `hydra:search` generation.
-3. **`post_create`** (`POST /items`) — JSON-LD resource creation (`201 Created`).
+3. **`post_create`** (`POST /items`). JSON-LD resource creation (`201 Created`).
    - `raw_http_router`: JSON deserialization and manual `201` JSON-LD response.
    - `veyrheim_validated_jsonld`: `Content-Type: application/ld+json` validation, typed `WriteDto`
      deserialization, resource validation, `Processor` dispatch, `Location`, `Content-Location`,
@@ -42,7 +44,8 @@ make bench-quick
 
 ## Reference measurements
 
-Measured with `make bench-quick` (`rustc 1.100.1`, release/bench profile, Apple Silicon):
+These numbers come from `cargo bench -p veyrheim-http --bench http_overhead --all-features -- --quick`
+on `rustc 1.100.1` with the release bench profile on Apple Silicon:
 
 | Benchmark | Raw HTTP router | Veyrheim | Delta |
 | --- | --- | --- | --- |
@@ -51,7 +54,7 @@ Measured with `make bench-quick` (`rustc 1.100.1`, release/bench profile, Apple 
 | `post_create` (`POST /items` + validation) | `2.42 µs` | `3.08 µs` | `+0.66 µs` |
 
 <Callout title="Production release builds">
-For production deployments of the reference bookstore example, run `make build-bookstore` and
-`make run-bookstore-prod` (built with thin LTO, single codegen unit, stripped symbols, and
-`RUST_LOG=bookstore=info,warn`).
+Compile the reference bookstore example with `veyrheim build -p bookstore` or
+`cargo build -p bookstore --release`. The workspace release profile enables thin LTO, a single
+codegen unit, and stripped symbols. Start the compiled binary with `veyrheim start -p bookstore`.
 </Callout>
