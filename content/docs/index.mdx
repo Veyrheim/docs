@@ -1,48 +1,89 @@
 ---
 title: Introduction
-description: A compile-time JSON-LD and Hydra REST API framework for Rust.
+description: Build compile-time JSON-LD and Hydra REST APIs in Rust with pure resource contracts and explicit state providers.
 ---
 
-**Veyrheim** is a compile-time **JSON-LD / Hydra** REST API framework for Rust.
+Veyrheim is a compile-time JSON-LD and Hydra REST API framework for Rust. Declare each public API resource with `#[derive(ApiResource)]`, pair every operation with a typed state provider or state processor, and let `rustc` verify your bindings before your server boots.
 
-Describe your public API resources with `#[derive(ApiResource)]`, implement explicit state
-providers and processors for your data sources, and Veyrheim handles:
+```rust title="src/book/mod.rs" lineNumbers
+#[derive(ApiResource, garde::Validate, Default, Clone, Debug)]
+#[garde(allow_unvalidated)]
+#[api(
+    short_name = "Book",
+    path = "/api/books",
+    types = ["https://schema.org/Book"],
+    pagination(items_per_page = 30, max_items_per_page = 100, client_items_per_page = true),
+    order(title = "asc"),
+    cache(etag = true, max_age = 30, shared_max_age = 120),
+    operations(
+        get(provider = BookItemProvider),
+        get_collection(provider = BookCollectionProvider),
+        post(processor = CreateBookProcessor),
+        put(provider = BookItemProvider, processor = UpdateBookProcessor),
+        patch(provider = BookItemProvider, processor = UpdateBookProcessor),
+        delete(provider = BookItemProvider, processor = DeleteBookProcessor),
+    ),
+)]
+pub struct Book {
+    #[api(read, identifier)]
+    pub id: Uuid,
+    #[api(read, write, filter(search = "partial", case_insensitive), sortable, iri = "https://schema.org/name")]
+    #[garde(length(min = 1, max = 255))]
+    pub title: String,
+    #[api(read, write, filter(range), sortable)]
+    pub price: Decimal,
+    #[api(read, write, filter(exact), iri = "https://schema.org/author")]
+    pub author: Iri<Author>,
+    #[api(read, filter(date), sortable)]
+    pub published_at: DateTime<Utc>,
+}
+```
 
-- Compile-time static resource metadata, typed read/write/patch DTOs, and exhaustive
-  `{Resource}Filterable` enums.
-- Strict JSON-LD and Hydra serialization (`@context`, `@id`, `@type`, `hydra:Collection`,
-  `hydra:view`, `hydra:search`, `hydra:Error`, `ConstraintViolation`, `hydra:ApiDocumentation`,
-  and Hydra Entrypoint).
-- End-to-end HTTP request pipelines with RFC 9110 content negotiation, query parsing,
-  request validation, compile-time security expressions and voters, lifecycle hooks, HTTP caching
-  (`ETag`, `304`, `Cache-Tags`, HTTP `BAN` purging), and OpenAPI 3.1, JSON Schema Draft 2020-12,
-  Swagger UI, ReDoc, and Scalar documentation.
-- Developer tooling: `veyrheim-test` (in-process test client, schema assertions, and in-memory
-  fakes), `veyrheim-cli` (`new`, `make:resource`, `generate:ts`), and Criterion HTTP overhead
-  benchmarks.
+State providers and state processors own all queries and model mapping. With `#[veyrheim::provider(...)]`, `App::state(...)`, and `veyrheim-orm`, a filtered, sorted, paginated collection takes ten lines of code:
+
+```rust title="src/book/provider/collection.rs" lineNumbers
+#[provider(db: DatabaseConnection)]
+impl CollectionProvider<Book> for BookCollectionProvider {
+    async fn provide(&self, ctx: &CollectionContext<Book>) -> Result<Page<Book>, ApiError> {
+        let query = entity::Entity::find()
+            .apply_filters(ctx.filters(), book_column)
+            .apply_order(ctx.order(), book_column);
+        paginate(query, ctx.pagination(), &self.db, to_book).await
+    }
+}
+```
 
 ## Fixed design pillars
 
-<Callout title="Architectural guarantees">
-1. **JSON-LD and Hydra is the sole wire format.** No plain JSON, JSON:API, HAL, CSV, XML, YAML, GraphQL, or gRPC.
-2. **API resources are never persistence entities.** Resources declare the API contract only, with no table names, ORM links, or object-mapper attributes.
-3. **Data access is explicit, per operation.** State providers and processors own all persistence and mapping between storage models and API resources.
-4. **Compile-time safety everywhere it counts.** Missing providers or processors, mismatched traits, invalid security expressions, and unmapped filterable columns fail in `rustc`.
+<Callout title="Architectural guarantees" type="info">
+1. **JSON-LD and Hydra is the sole wire format.** Veyrheim does not emit plain JSON, JSON:API, HAL, CSV, XML, YAML, GraphQL, or gRPC.
+2. **API resources are pure contracts.** A resource struct never carries table names, ORM relations, or object-mapper attributes.
+3. **Data access is explicit per operation.** Every operation declares an `ItemProvider`, a `CollectionProvider`, or a `Processor`. Your providers and processors own all persistence and external service calls.
+4. **Compile-time safety catches wiring mistakes early.** Missing operation handlers, wrong trait implementations, invalid security expressions, and unmapped filterable columns fail in `rustc`.
 </Callout>
+
+## What Veyrheim generates
+
+From your `#[derive(ApiResource)]` declarations, Veyrheim produces every layer of the HTTP API without runtime reflection:
+
+- **Static metadata and typed DTOs.** Compile-time `ResourceMetadata`, typed read, write, and RFC 7396 merge-patch DTOs, named serialization groups, and exhaustive `{Resource}Filterable` enums.
+- **Strict JSON-LD and Hydra responses.** Standalone `/contexts/*` documents, Hydra Entrypoint (`/`), `hydra:Collection` with query-preserving `hydra:view` and `hydra:search`, `hydra:Error` and `ConstraintViolation` payloads, `hydra:ApiDocumentation` (`/docs.jsonld`), and RFC 8288 `Link` headers.
+- **Full HTTP request pipelines.** RFC 9110 content negotiation, query parsing before providers run, `garde` validation with per-operation groups, compile-time security expressions and voters, lifecycle hooks, and HTTP caching (`ETag`, `304 Not Modified`, `Cache-Tags`, and IRI purging).
+- **Specs, testing, and CLI tooling.** OpenAPI 3.1, JSON Schema Draft 2020-12, built-in Swagger UI, ReDoc, and Scalar routes, in-process `veyrheim-test` assertions, and the `veyrheim` CLI for project generation, SQL migrations, route inspection, and TypeScript client output.
 
 ## Next steps
 
 <Cards>
+  <Card title="Installation" href="/docs/installation">
+    Install Rust 1.94, install the veyrheim CLI, and pick your database backend and Cargo feature flags.
+  </Card>
   <Card title="Quickstart" href="/docs/quickstart">
-    Declare a resource, wire explicit providers and processors, and run the Bookstore API.
+    Create a SQLite-backed API, send JSON-LD requests, run in-process tests, and boot the Bookstore example.
   </Card>
-  <Card title="Filters, relations & validation" href="/docs/guides/data-layer">
-    Learn `{Resource}Filterable`, `Iri<T>`, `Embedded<T>`, subresources, and validation groups.
-  </Card>
-  <Card title="Testing & CLI" href="/docs/tooling/testing">
-    Test JSON-LD pipelines in-process with `veyrheim-test` and scaffold apps with `veyrheim-cli`.
+  <Card title="API resources" href="/docs/core/resources">
+    Learn every #[api(...)] attribute, typed DTO, serialization group, and read-only enum resource.
   </Card>
   <Card title="Workspace architecture" href="/docs/architecture/overview">
-    Inspect the crate boundaries and Architecture Decision Records.
+    Inspect the ten crates in the Veyrheim workspace and the boundaries between them.
   </Card>
 </Cards>

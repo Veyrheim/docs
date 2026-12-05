@@ -1,0 +1,280 @@
+---
+title: API resources
+description: "Declare pure JSON-LD resource contracts with #[derive(ApiResource)], typed DTOs, serialization groups, name converters, and read-only enum resources."
+---
+
+An API resource describes only the public JSON-LD contract for an entity in your API. Resource structs never carry database table names, ORM relations, or object-mapper attributes.
+
+## Declaring a struct resource
+
+Annotate a named-field struct with `#[derive(ApiResource)]` and `#[api(...)]`:
+
+```rust title="src/book/mod.rs" lineNumbers
+use chrono::{DateTime, Utc};
+use rust_decimal::Decimal;
+use uuid::Uuid;
+use veyrheim::{ApiResource, Iri};
+
+use crate::author::Author;
+use self::processor::{CreateBookProcessor, DeleteBookProcessor, UpdateBookProcessor};
+use self::provider::{BookCollectionProvider, BookItemProvider};
+
+#[derive(ApiResource, garde::Validate, Default, Clone, Debug)]
+#[garde(allow_unvalidated)]
+#[api(
+    short_name = "Book",
+    path = "/api/books",
+    types = ["https://schema.org/Book"],
+    description = "A book available in the bookstore catalog.",
+    pagination(items_per_page = 30, max_items_per_page = 100, client_items_per_page = true),
+    order(title = "asc"),
+    operations(
+        get(provider = BookItemProvider),
+        get_collection(provider = BookCollectionProvider),
+        post(processor = CreateBookProcessor),
+        put(provider = BookItemProvider, processor = UpdateBookProcessor),
+        patch(provider = BookItemProvider, processor = UpdateBookProcessor),
+        delete(provider = BookItemProvider, processor = DeleteBookProcessor),
+    ),
+)]
+pub struct Book {
+    #[api(read, identifier)]
+    pub id: Uuid,
+
+    #[api(read, write, filter(search = "partial", case_insensitive), sortable, iri = "https://schema.org/name")]
+    #[garde(length(min = 1, max = 255))]
+    pub title: String,
+
+    #[api(read, write, filter(range), sortable)]
+    pub price: Decimal,
+
+    #[api(read, write, filter(exists))]
+    pub summary: Option<String>,
+
+    #[api(read, write, filter(exact), iri = "https://schema.org/author")]
+    pub author: Iri<Author>,
+
+    #[api(read, filter(date), sortable)]
+    pub published_at: DateTime<Utc>,
+}
+```
+
+`#[derive(ApiResource)]` enforces three rules at compile time:
+
+1. The struct must have named fields and no generic type parameters.
+2. The struct must declare `#[api(path = "/...")]` with a leading slash, exactly one `#[api(identifier)]` field, and at least one operation inside `operations(...)`.
+3. The identifier field must implement `ResourceId`. Built-in implementations cover `uuid::Uuid`, `String`, `i16`, `i32`, `i64`, `u16`, `u32`, `u64`, `isize`, and `usize`.
+
+<Callout title="UUID v7 identifiers by convention" type="info">
+`veyrheim make:resource` and `veyrheim make:entity` always generate a time-ordered UUID v7 primary key (`id: Uuid`, allocated with `Uuid::now_v7()`). Time-ordered UUIDs stay globally unique and work as monotonic keys for cursor pagination.
+</Callout>
+
+## Struct-level attributes
+
+You can configure resource metadata, defaults, filters, caching, and security inside `#[api(...)]` on the struct:
+
+| Attribute | Purpose |
+| --- | --- |
+| `short_name = "Book"` | Public resource name in JSON-LD `@context`, Hydra docs, and OpenAPI. Defaults to the Rust struct name. |
+| `path = "/api/books"` | Base route for the collection and canonical IRIs. Required and must start with `/`. |
+| `types = ["https://schema.org/Book"]` | One or more JSON-LD `@type` IRIs emitted on serialized items and in Hydra documentation. |
+| `description = "..."` | Human-readable class description for OpenAPI 3.1 and `hydra:ApiDocumentation`. |
+| `name_converter = "camel_case"` | Serialized property casing (`"snake_case"` default or `"camel_case"`). |
+| `property_filter` | Enables sparse fieldsets via `?properties[]=title&properties[]=price`. |
+| `max_depth = 1` | Maximum nesting depth for `Embedded<T>` relations before compacting deeper objects to `@id` IRI strings. |
+| `pagination(...)` | Default page size, maximum client page size, partial mode, and cursor mode. See [Pagination](/docs/data/pagination). |
+| `order(title = "asc")` | Default collection sort order. Every listed field must have `#[api(sortable)]`. |
+| `related_filter(...)` | Declares a filter over a dotted relation path such as `"author.name"`. |
+| `custom_filter(name = "...", filter = Type)` | Attaches a `CustomFilter` implementation to `{Resource}Filters`. |
+| `provider = Type` | Default provider for operations that require one and omit an explicit `provider = ...`. |
+| `processor = Type` | Default processor for operations that require one and omit an explicit `processor = ...`. |
+| `security = "..."` | Default compile-time security expression inherited by operations that omit `security`. |
+| `security_message = "..."` | Custom `403 Forbidden` message inherited by operations that omit `security_message`. |
+| `cache` or `cache(...)` | Default HTTP cache headers (`max_age`, `shared_max_age`, `stale_while_revalidate`, `stale_if_error`, `public`, `vary`, `etag`). |
+| `validate` | Explicitly enables `garde::Validate` wiring. Also inferred whenever any `#[garde(...)]` attribute appears on the struct or its fields. |
+| `operations(...)` | Declares standard CRUD, subresource, and custom operations. See [Operations](/docs/core/operations). |
+
+## Field-level attributes
+
+Annotate each field you want exposed on the API contract with `#[api(...)]`:
+
+| Attribute | Purpose |
+| --- | --- |
+| `read` | Includes the field in serialized read responses and `{Resource}Read`. |
+| `write` | Accepts the field in `POST`, `PUT`, and `PATCH` payloads (`{Resource}Write` and `{Resource}Patch`). |
+| `identifier` | Marks the canonical resource identifier used in `{path}/{id}` and `Iri<Self>`. |
+| `iri = "https://schema.org/name"` | Maps the property to a vocabulary term in the generated `/contexts/{ShortName}` JSON-LD document. |
+| `required` or `required = false` | Overrides whether the property is required in write schemas. Defaults to `writable && !nullable`. |
+| `nullable` or `nullable = false` | Overrides whether `null` is permitted. Defaults to `true` for `Option<T>` fields and `false` otherwise. |
+| `sortable` | Allows `?order[field]=asc` or `desc` and adds the field to `{Resource}Filterable`. |
+| `filter(...)` | Adds a typed query filter (`search`, `exact`, `range`, `date`, `boolean`, `numeric`, or `exists`). |
+| `groups(read = [...], write = [...])` | Assigns the field to named normalization and denormalization groups. |
+| `max_depth = 1` | Overrides `Embedded<T>` serialization depth for this relation field. |
+| `security = "..."` | Redacts the property from JSON-LD responses unless the expression evaluates to `true`. |
+
+Fields without `read`, `write`, or `groups(...)` stay private to your Rust struct and never appear in serialized responses or write DTOs.
+
+## Generated metadata and typed DTOs
+
+Because Rust has no runtime reflection, `#[derive(ApiResource)]` generates all contract types and static metadata at compile time:
+
+- **`{Resource}::METADATA`** is a `&'static ResourceMetadata` constant shared by the HTTP router, JSON-LD serializer, Hydra docs, OpenAPI 3.1 generator, and validation layer with zero heap allocation.
+- **`{Resource}Read`** derives `Serialize` and contains only readable fields.
+- **`{Resource}Write`** derives `Deserialize` and contains only writable fields. On `POST`, non-writable fields initialize from `Default::default()`. On `PUT`, non-writable fields come from `previous_data`.
+- **`{Resource}Patch`** derives `Deserialize` with every writable field wrapped in `PatchField<T>` and `#[serde(default)]` for RFC 7396 `application/merge-patch+json` updates.
+- **`{Resource}Filterable` and `{Resource}Filters`** provide exhaustive filter enums and typed query structs, or fall back to `NoFilterable` and `NoFilters` when no filters or sortable properties exist.
+- **Static trait assertions** verify at compile time that every declared `provider` and `processor` implements the exact trait expected by its operation.
+
+## Name converters
+
+Set `#[api(name_converter = "camel_case")]` when you want idiomatic `snake_case` field names in Rust and `camelCase` keys on the wire:
+
+```rust title="src/review/mod.rs" lineNumbers
+#[derive(ApiResource, garde::Validate, Default, Clone, Debug)]
+#[garde(allow_unvalidated)]
+#[api(
+    short_name = "Review",
+    path = "/api/reviews",
+    name_converter = "camel_case",
+    order(created_at = "desc"),
+    operations(
+        get(provider = ReviewItemProvider),
+        get_collection(provider = ReviewCollectionProvider),
+        post(processor = CreateReviewProcessor),
+    ),
+)]
+pub struct Review {
+    #[api(read, identifier)]
+    pub id: Uuid,
+    #[api(read, write, filter(search = "partial", case_insensitive))]
+    pub reviewer_name: String,
+    #[api(read, filter(date), sortable)]
+    pub created_at: DateTime<Utc>,
+}
+```
+
+`name_converter = "camel_case"` applies everywhere from the same metadata: JSON-LD read properties (`reviewerName`, `createdAt`), write and merge-patch deserialization, query parameters (`?reviewerName=Alice&order[createdAt]=desc`), `properties[]` sparse fieldsets, validation `propertyPath` entries, and OpenAPI 3.1 schemas.
+
+## Named serialization groups
+
+Use `groups(...)` on fields together with `normalization_groups` and `denormalization_groups` on operations when list responses, detail responses, or create payloads need different projections:
+
+```rust title="src/article/mod.rs" lineNumbers
+#[derive(ApiResource, Default, Clone, Debug)]
+#[api(
+    short_name = "Article",
+    path = "/api/articles",
+    operations(
+        get(
+            provider = ArticleItemProvider,
+            normalization_groups = ["article:list", "article:detail"],
+        ),
+        get_collection(
+            provider = ArticleCollectionProvider,
+            normalization_groups = ["article:list"],
+        ),
+        post(
+            processor = CreateArticleProcessor,
+            denormalization_groups = ["article:create"],
+            normalization_groups = ["article:list", "article:detail"],
+        ),
+    ),
+)]
+pub struct Article {
+    #[api(identifier, groups(read = ["article:list", "article:detail"]))]
+    pub id: Uuid,
+
+    #[api(groups(read = ["article:list", "article:detail"], write = ["article:create"]))]
+    pub title: String,
+
+    #[api(groups(read = ["article:detail"], write = ["article:create"]))]
+    pub body: String,
+}
+```
+
+For each operation with `normalization_groups` or `denormalization_groups`, `#[derive(ApiResource)]` generates a dedicated typed DTO struct at compile time instead of mutating `serde_json::Value` maps at runtime.
+
+## Zero-config enum resources
+
+Derive `ApiResource` directly on a unit-variant Rust `enum` to expose a read-only reference catalog without writing any providers:
+
+```rust title="src/status/mod.rs" lineNumbers
+use veyrheim::ApiResource;
+
+#[derive(ApiResource, Clone, Copy, Debug, PartialEq, Eq)]
+#[api(
+    short_name = "BookStatus",
+    path = "/api/book-statuses",
+    description = "Available catalog publication statuses."
+)]
+pub enum BookStatus {
+    Draft,
+    Published,
+    OutOfPrint,
+}
+```
+
+Register `.resource::<BookStatus>()` on `App`. Veyrheim automatically wires `EnumCollectionProvider<BookStatus>` and `EnumItemProvider<BookStatus>` and serves two read-only endpoints:
+
+- `GET /api/book-statuses` returns all variants in declaration order as a `hydra:Collection`.
+- `GET /api/book-statuses/out_of_print` converts PascalCase variants to `snake_case` slugs and returns the item (`404 Not Found` for unknown slugs).
+
+Each enum item serializes with `id`, `value`, and `label`:
+
+```json
+{
+  "@context": "/api/contexts/BookStatus",
+  "@id": "/api/book-statuses/out_of_print",
+  "@type": "BookStatus",
+  "id": "out_of_print",
+  "value": "out_of_print",
+  "label": "OutOfPrint"
+}
+```
+
+Enum resources support `short_name`, `path`, `description`, `types`, `security`, `security_message`, and `cache` attributes.
+
+## Resource registration and auto-discovery
+
+By default, register each resource explicitly on `App`:
+
+```rust title="src/lib.rs" lineNumbers
+App::new()
+    .prefix("/api")
+    .state(db)
+    .resource::<Author>()
+    .resource::<Book>()
+    .resource::<BookStatus>()
+    .build()?
+```
+
+Repeated `.resource::<Book>()` calls are deduplicated automatically.
+
+If you prefer automatic registration across modules, enable the `auto-discovery` Cargo feature on `veyrheim` and call `.discover_resources()` on `App`:
+
+```rust title="src/lib.rs" lineNumbers
+App::new()
+    .prefix("/api")
+    .state(db)
+    .discover_resources()
+    .build()?
+```
+
+`#[derive(ApiResource)]` registers each resource with `inventory` when `auto-discovery` is enabled, and `discover_resources()` mounts them in deterministic `short_name` order.
+
+## Next steps
+
+<Cards>
+  <Card title="Providers and processors" href="/docs/core/providers-and-processors">
+    Implement ItemProvider, CollectionProvider, and Processor with startup dependency injection.
+  </Card>
+  <Card title="Operations" href="/docs/core/operations">
+    Configure CRUD verbs, RFC 7396 merge patch, custom typed DTO endpoints, and async dispatch.
+  </Card>
+  <Card title="Filters and sorting" href="/docs/data/filters-and-sorting">
+    Add typed query filters and exhaustive column mappings to your resource contracts.
+  </Card>
+  <Card title="JSON-LD and Hydra" href="/docs/hypermedia/jsonld-and-hydra">
+    Inspect how @context, Hydra Entrypoint, and Link headers are built from ResourceMetadata.
+  </Card>
+</Cards>

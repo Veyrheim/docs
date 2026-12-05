@@ -1,6 +1,5 @@
 {
   "title": "Architecture",
-  "defaultOpen": true,
   "pages": [
     "overview",
     "adrs"

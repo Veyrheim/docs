@@ -1,0 +1,126 @@
+---
+title: OpenAPI and documentation UIs
+description: Generate OpenAPI 3.1 specifications, JSON Schema Draft 2020-12 documents, Swagger UI, ReDoc, Scalar, and typed TypeScript SDKs.
+---
+
+With the `openapi` Cargo feature (enabled by default on `veyrheim`), Veyrheim generates OpenAPI 3.1 specifications, standalone JSON Schema Draft 2020-12 documents, and interactive API UIs directly from static `ResourceMetadata`.
+
+## OpenAPI 3.1 specification
+
+Call `App::docs("/docs")` to serve the generated OpenAPI 3.1 JSON document at `{prefix}/docs.json` with `Content-Type: application/json`. Configure the top-level `info` block and `components.securitySchemes` with `OpenApiInfo`.
+
+```rust title="src/lib.rs" lineNumbers
+use veyrheim::openapi::OpenApiInfo;
+use veyrheim::App;
+
+let built = App::new()
+    .prefix("/api")
+    .state(db.clone())
+    .resource::<Author>()
+    .resource::<Book>()
+    .openapi_info(
+        OpenApiInfo::new("Bookstore API", "1.0.0")
+            .with_description("JSON-LD and Hydra API built with Veyrheim.")
+            .with_bearer_jwt_auth("bearerAuth")
+            .with_api_key_header("apiKey", "X-API-Key"),
+    )
+    .docs("/docs")
+    .redoc("/redoc")
+    .scalar("/scalar")
+    .build()?;
+```
+
+`OpenApiInfo` accepts these builder methods:
+
+- `OpenApiInfo::new(title, version)` sets `info.title` and `info.version`.
+- `.with_description(markdown)` sets `info.description`.
+- `.with_bearer_jwt_auth(name)` adds an HTTP Bearer JWT scheme in `components.securitySchemes`.
+- `.with_api_key_header(name, header_name)` adds an API key header scheme in `components.securitySchemes`.
+- `.with_security_scheme(name, scheme)` registers any custom `utoipa::openapi::security::SecurityScheme`.
+
+The generated OpenAPI 3.1 document includes:
+
+- Component schemas for `{ShortName}.jsonld`, `{ShortName}Write`, `{ShortName}Patch`, `HydraCollection.{ShortName}`, `HydraEntrypoint`, `HydraPartialCollectionView`, `HydraIriTemplate`, `HydraIriTemplateMapping`, `HydraError`, and `HydraConstraintViolation`.
+- Path items for the Hydra Entrypoint and every resource operation, subresource, and custom operation, including `application/ld+json` and `application/merge-patch+json` media types, filter and pagination query parameters, `properties[]` sparse fieldsets, `Link`, `Deprecation`, and `Sunset` headers, and `401` and `403` responses on secured operations.
+
+Call `built.openapi()` on `BuiltApp` to access the `Option<&utoipa::openapi::OpenApi>` struct in Rust.
+
+## JSON Schema Draft 2020-12 endpoints
+
+Whenever the `openapi` feature is enabled, `App::build()` mounts standalone JSON Schema Draft 2020-12 routes automatically (even when you do not call `.docs(...)`). Every schema response sets `Content-Type: application/schema+json; charset=utf-8` and includes the RFC 8288 Hydra `Link` header.
+
+| Route (with `.prefix("/api")`) | Schema target |
+| --- | --- |
+| `GET /api/schemas/{ShortName}.json` | JSON-LD item envelope for one resource (`@context`, `@id`, `@type`, readable fields, and `x-jsonld-iri` extensions). |
+| `GET /api/schemas/HydraError.json` | JSON-LD `hydra:Error` response carrying RFC 9457 fields. |
+| `GET /api/schemas/ConstraintViolation.json` | JSON-LD `422` `ConstraintViolation` response and `violations[]` items. |
+
+To generate any representation schema programmatically, call `BuiltApp::json_schema` with a `SchemaTarget` variant.
+
+```rust title="src/main.rs" lineNumbers
+use veyrheim::openapi::SchemaTarget;
+
+let built = bookstore::build_app(&db)?;
+
+let item_schema = built.json_schema("Book", SchemaTarget::Item);
+let collection_schema = built.json_schema("Book", SchemaTarget::Collection);
+let write_schema = built.json_schema("Book", SchemaTarget::Write);
+let patch_schema = built.json_schema("Book", SchemaTarget::Patch);
+```
+
+| `SchemaTarget` variant | Representation described |
+| --- | --- |
+| `SchemaTarget::Item` | Single JSON-LD item (`{ShortName}.jsonld`) with `@context`, `@id`, `@type`, and readable fields. |
+| `SchemaTarget::Collection` | `hydra:Collection` envelope (`HydraCollection.{ShortName}`) with `$defs` for members, `hydra:view`, and `hydra:search`. |
+| `SchemaTarget::Write` | `POST` and `PUT` request body (`{ShortName}Write`) with required writable fields and `additionalProperties: false`. |
+| `SchemaTarget::Patch` | RFC 7396 `PATCH` request body (`{ShortName}Patch`) where all writable fields are optional. |
+
+## Interactive documentation UIs
+
+Interactive API explorers sit behind opt-in Cargo features on `veyrheim` so production binaries stay lean when you only need `/api/docs.json`.
+
+| Cargo feature | `App` method | Route (with `.prefix("/api")`) | Notes |
+| --- | --- | --- | --- |
+| `swagger-ui` | `App::docs("/docs")` | `GET /api/docs` | Serves Swagger UI alongside `GET /api/docs.json`. Without `swagger-ui`, `.docs("/docs")` serves only `/api/docs.json`. |
+| `redoc` | `App::redoc("/redoc")` | `GET /api/redoc` | Mounts ReDoc 3.x via its standalone ES module bundle. |
+| `scalar` | `App::scalar("/scalar")` | `GET /api/scalar` | Mounts the Scalar interactive API reference. |
+
+Enable the UI features you need in `Cargo.toml`.
+
+```toml title="Cargo.toml" lineNumbers
+[dependencies]
+veyrheim = { version = "0.1", features = ["swagger-ui", "redoc", "scalar"] }
+```
+
+## Exporting specs and generating TypeScript clients
+
+Use `veyrheim-cli` to dump OpenAPI 3.1 JSON in CI or generate a typed TypeScript `fetch` client directly from your compiled binary.
+
+```bash title="Export OpenAPI and generate a TypeScript SDK" lineNumbers
+# Export OpenAPI 3.1 JSON to a file
+veyrheim openapi:export -o dist/openapi.json
+
+# Compile a release binary and dump OpenAPI in one command
+veyrheim build --dump-openapi dist/openapi.json
+
+# Generate strict TypeScript interfaces and a JSON-LD fetch client
+veyrheim generate:ts \
+  --output frontend/src/api/client.ts \
+  --client-name BookstoreClient
+```
+
+See [TypeScript SDK generation and shell completions](/docs/tooling/cli-and-codegen#typescript-sdk-generation-and-shell-completions) for all `veyrheim generate:ts` options, including `--input`, `--types-only`, and `VeyrheimApiError` handling.
+
+## Next steps
+
+<Cards>
+  <Card title="JSON-LD & Hydra" href="/docs/hypermedia/jsonld-and-hydra">
+    Review strict media type negotiation, @context emission modes, and Hydra Entrypoint routes.
+  </Card>
+  <Card title="CLI & code generation" href="/docs/tooling/cli-and-codegen">
+    Explore openapi:export, hydra:export, and TypeScript SDK generation with veyrheim-cli.
+  </Card>
+  <Card title="Testing with veyrheim-test" href="/docs/tooling/testing">
+    Validate item and collection responses against generated JSON Schema Draft 2020-12 documents.
+  </Card>
+</Cards>

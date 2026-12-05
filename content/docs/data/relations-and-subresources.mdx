@@ -1,0 +1,223 @@
+---
+title: Relations and subresources
+description: Model typed IRI links with Iri<T>, inline nested objects with Embedded<T> and max_depth, and expose nested collection routes with subresource.
+---
+
+Veyrheim never issues hidden SQL joins or lazy N+1 queries behind your back. Relations are explicit typed fields on your resource contract (`Iri<T>` and `Embedded<T>`), while your providers and processors decide when to hydrate related rows or verify foreign keys.
+
+## IRI references with `Iri<T>`
+
+Use `veyrheim::Iri<T>` when a property links to another API resource by its canonical IRI:
+
+```rust title="src/book/mod.rs" lineNumbers
+#[api(read, write, filter(exact), iri = "https://schema.org/author")]
+pub author: Iri<Author>,
+```
+
+`Iri<T>` wraps `T::Id` with zero runtime overhead:
+
+- **Serialization** always emits the canonical IRI produced by `T::iri_from_id(&id)`, such as `"/api/authors/01950f4b-8a2c-7d1e-9b3a-4c5d6e7f8a90"`.
+- **Deserialization** checks that the incoming JSON string starts with `T::METADATA.base_path` and parses the identifier segment with `T::Id::parse_id`. Foreign IRIs (such as `"/api/books/..."` where `Iri<Author>` is expected) and malformed identifiers fail immediately with `400 Bad Request`.
+- **Exact filtering** works with `#[api(filter(exact))]`. Clients can pass either a full IRI (`?author=/api/authors/{id}`) or the raw identifier (`?author={id}`).
+
+Construct and inspect `Iri<T>` values with `Iri::from_id(id)`, `Iri::parse(iri)`, `iri.id()`, `iri.into_id()`, and `iri.as_iri()`.
+
+## Verifying foreign keys in processors
+
+Deserializing `Iri<T>` validates route syntax only and never queries the database. Inside your `Processor`, call `veyrheim::orm::ensure_iri_exists` to confirm the referenced row exists:
+
+```rust title="src/book/processor/create.rs" lineNumbers
+use chrono::Utc;
+use sea_orm::ActiveValue::Set;
+use sea_orm::{ActiveModelTrait, DatabaseConnection};
+use uuid::Uuid;
+use veyrheim::orm::{OrmResultExt, ensure_iri_exists};
+use veyrheim::{ApiError, ProcessContext, Processor, processor};
+
+use crate::author;
+use crate::book::mapper::to_book;
+use crate::book::{Book, entity};
+
+#[processor(db: DatabaseConnection)]
+impl Processor<Book> for CreateBookProcessor {
+    async fn process(
+        &self,
+        book: Book,
+        _ctx: &ProcessContext<Book>,
+    ) -> Result<Option<Book>, ApiError> {
+        ensure_iri_exists::<author::entity::Entity, _, _>(&book.author, &self.db, "author").await?;
+
+        let saved = entity::ActiveModel {
+            id: Set(Uuid::now_v7()),
+            title: Set(book.title),
+            price: Set(book.price),
+            summary: Set(book.summary),
+            published_year: Set(book.published_year),
+            author_id: Set(*book.author.id()),
+            published_at: Set(Utc::now()),
+        }
+        .insert(&self.db)
+        .await
+        .into_api_error()?;
+
+        Ok(Some(to_book(saved)))
+    }
+}
+```
+
+If the referenced row is missing, `ensure_iri_exists` returns `422 Unprocessable Entity` with a Hydra `ConstraintViolation` whose `propertyPath` is `"author"`. If the row exists, `ensure_iri_exists` returns the loaded `E::Model` so you can reuse it without a second query.
+
+## Inline relations with `Embedded<T>`
+
+Use `veyrheim::Embedded<T>` when a provider should choose between embedding a related JSON-LD object inline (`Embedded::loaded(resource)`) or emitting a compact IRI string (`Embedded::reference(iri)` or `Embedded::from_id(id)`).
+
+```rust title="src/review/mod.rs" lineNumbers
+#[derive(ApiResource, garde::Validate, Default, Clone, Debug)]
+#[garde(allow_unvalidated)]
+#[api(
+    short_name = "Review",
+    path = "/api/reviews",
+    types = ["https://schema.org/Review"],
+    name_converter = "camel_case",
+    max_depth = 1,
+    operations(
+        get(provider = ReviewItemProvider),
+        get_collection(provider = ReviewCollectionProvider),
+        post(processor = CreateReviewProcessor),
+        delete(provider = ReviewItemProvider, processor = DeleteReviewProcessor),
+    ),
+)]
+pub struct Review {
+    #[api(read, identifier)]
+    pub id: Uuid,
+
+    #[api(read, write, max_depth = 1)]
+    pub book: Embedded<Book>,
+
+    #[api(read, write)]
+    pub reviewer_name: String,
+
+    #[api(read, write)]
+    pub rating: i32,
+}
+```
+
+In the mapper, construct either variant depending on whether the provider fetched the related model:
+
+```rust title="src/review/mapper/mod.rs" lineNumbers
+use veyrheim::Embedded;
+
+use crate::book;
+use crate::book::mapper::to_book;
+use crate::review::{Review, entity};
+
+pub fn to_review(model: entity::Model, embedded_book: Option<book::entity::Model>) -> Review {
+    let book = match embedded_book {
+        Some(b) => Embedded::loaded(to_book(b)),
+        None => Embedded::from_id(model.book_id),
+    };
+    Review {
+        id: model.id,
+        book,
+        reviewer_name: model.reviewer_name,
+        rating: model.rating,
+        comment: model.comment,
+        created_at: model.created_at,
+    }
+}
+```
+
+On item reads, `ReviewItemProvider` loads the book and embeds it inline:
+
+```rust title="src/review/provider/item.rs" lineNumbers
+#[provider(db: DatabaseConnection)]
+impl ItemProvider<Review> for ReviewItemProvider {
+    async fn provide(&self, ctx: &ItemContext<Review>) -> Result<Option<Review>, ApiError> {
+        let Some(model) = entity::Entity::find_by_id(*ctx.id())
+            .one(&self.db)
+            .await
+            .into_api_error()?
+        else {
+            return Ok(None);
+        };
+        let book_model = book::entity::Entity::find_by_id(model.book_id)
+            .one(&self.db)
+            .await
+            .into_api_error()?;
+        Ok(Some(to_review(model, book_model)))
+    }
+}
+```
+
+On writes (`POST`, `PUT`, `PATCH`), `Embedded<T>` deserializes from an IRI string into `Embedded::Reference(Iri<T>)`. Inside `CreateReviewProcessor`, call `review.book.iri()`, pass it to `ensure_iri_exists`, and pass `Some(book_model)` to `to_review` so the `201 Created` response includes the embedded `Book`.
+
+## Controlling nesting with `max_depth`
+
+Set `max_depth = 1` on the resource struct or on an `Embedded<T>` field to cap inline object nesting. During JSON-LD serialization, `veyrheim-jsonld` walks the output object and compacts any nested resource containing `@id` beyond `max_depth` into its `@id` IRI string.
+
+For a `Review` with `max_depth = 1`, `book` serializes inline as a `Book` JSON-LD object, while any nested resource inside `book` (such as `book.author`) stays a compact IRI string.
+
+## Typed subresources
+
+Declare nested collection endpoints on the child resource with `subresource(...)` inside `operations(...)`:
+
+```rust title="src/book/mod.rs" lineNumbers
+operations(
+    get(provider = BookItemProvider),
+    get_collection(provider = BookCollectionProvider),
+    subresource(
+        name = "author_books",
+        path = "/api/authors/{author_id}/books",
+        uri_variables(author_id: Uuid),
+        provider = AuthorBooksCollectionProvider,
+        summary = "Retrieve books written by a specific author",
+    ),
+)
+```
+
+`#[derive(ApiResource)]` generates `pub struct BookAuthorBooksUriVariables { pub author_id: Uuid }`, checks at compile time that every declared URI variable appears as `{name}` in `path`, and asserts that `AuthorBooksCollectionProvider` implements `CollectionProvider<Book, BookAuthorBooksUriVariables>`.
+
+Implement the subresource provider using `ctx.uri_variables()`:
+
+```rust title="src/book/provider/author_books.rs" lineNumbers
+use sea_orm::{ColumnTrait, DatabaseConnection, EntityTrait, QueryFilter};
+use veyrheim::orm::{OrmQueryExt, paginate};
+use veyrheim::{ApiError, CollectionContext, CollectionProvider, Page, provider};
+
+use crate::book::mapper::{book_column, to_book};
+use crate::book::{Book, BookAuthorBooksUriVariables, entity};
+
+#[provider(db: DatabaseConnection)]
+impl CollectionProvider<Book, BookAuthorBooksUriVariables> for AuthorBooksCollectionProvider {
+    async fn provide(
+        &self,
+        ctx: &CollectionContext<Book, BookAuthorBooksUriVariables>,
+    ) -> Result<Page<Book>, ApiError> {
+        let author_id = ctx.uri_variables().author_id;
+        let query = entity::Entity::find()
+            .filter(entity::Column::AuthorId.eq(author_id))
+            .apply_filters(ctx.filters(), book_column)
+            .apply_order(ctx.order(), book_column);
+        paginate(query, ctx.pagination(), &self.db, to_book).await
+    }
+}
+```
+
+Subresource routes parse and validate every path parameter before calling your provider (`400 Bad Request` on invalid segments such as `/api/authors/not-a-uuid/books`) and inherit all resource filters, ordering, sparse fieldsets, and pagination automatically.
+
+## Next steps
+
+<Cards>
+  <Card title="Filters and sorting" href="/docs/data/filters-and-sorting">
+    Filter collections across joined relations with related_filter and BookFilterable.
+  </Card>
+  <Card title="Validation" href="/docs/data/validation">
+    Validate incoming write payloads and return Hydra ConstraintViolation lists.
+  </Card>
+  <Card title="Operations" href="/docs/core/operations">
+    Configure custom operations, status overrides, and merge patch updates.
+  </Card>
+  <Card title="JSON-LD and Hydra" href="/docs/hypermedia/jsonld-and-hydra">
+    Inspect how Iri and Embedded fields appear in JSON-LD @context and OpenAPI schemas.
+  </Card>
+</Cards>

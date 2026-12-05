@@ -1,0 +1,7 @@
+{
+  "title": "Hypermedia & Specs",
+  "pages": [
+    "jsonld-and-hydra",
+    "openapi-and-uis"
+  ]
+}

@@ -1,18 +1,33 @@
 ---
-title: Architecture Decision Records
-description: Index of accepted Architecture Decision Records governing Veyrheim's core design.
+title: Architecture decision records
+description: Index of accepted Architecture Decision Records (ADR 0001 through ADR 0007) governing Veyrheim's core design.
 ---
 
-Every foundational design choice in Veyrheim is recorded as an accepted ADR under
-[`docs/adr/`](https://github.com/Veyrheim/veyrheim/tree/main/docs/adr) in the framework
-repository.
+Every foundational design choice in Veyrheim is recorded as an accepted Architecture Decision Record in [`docs/adr/`](https://github.com/Veyrheim/veyrheim/tree/main/docs/adr) inside the framework repository.
 
-| ADR | Topic | Key Decision |
+| ADR | Topic | Key decision |
 | --- | --- | --- |
-| [**ADR 0001**](https://github.com/Veyrheim/veyrheim/blob/main/docs/adr/0001-architecture.md) | Core Architecture | Native RPITIT (`-> impl Future<Output = ...> + Send`) with internal object-safe `Erased*` bridges; typed `TypeId` `StateRegistry` validated fail-fast at `App::build()`; pure contract resources with explicit per-operation providers/processors. |
-| [**ADR 0002**](https://github.com/Veyrheim/veyrheim/blob/main/docs/adr/0002-content-negotiation-and-jsonld.md) | Content Negotiation & `@context` | Strict `application/ld+json` (`406`) and `application/ld+json` / `application/merge-patch+json` (`415`) by default; opt-in `App::allow_json_media_type_alias(true)`; external `/contexts/{ShortName}` default with inline `@context` option. |
-| [**ADR 0003**](https://github.com/Veyrheim/veyrheim/blob/main/docs/adr/0003-validation-crate.md) | Validation Engine | Selected `garde` behind Veyrheim's `ValidateResource` trait and lifetime-free `ValidationContext` to support per-operation validation groups without leaking validation crate types. |
-| [**ADR 0004**](https://github.com/Veyrheim/veyrheim/blob/main/docs/adr/0004-data-layer.md) | Data Layer Design | Exhaustive `{Resource}Filterable` enum via `IntoSimpleExpr`, route-validated `Iri<T>` (`400`) + explicit `ensure_iri_exists` (`422`), `Embedded<T>` with `max_depth`, typed subresource `UriVariables`, `PUT`, `name_converter`, named DTO groups, and field declaration order preservation. |
-| [**ADR 0005**](https://github.com/Veyrheim/veyrheim/blob/main/docs/adr/0005-extensibility-and-security.md) | Extensibility & Security | Compile-time parsed `SecurityExpr` AST + typed `security_fn` guards + `SecurityVoter` + pluggable `Authenticator`; `LifecycleHook` stages (`PreRead`..`PostProcess`); `App::decorate_*`; custom ops with typed `input`/`output` DTOs; zero-config unit-variant enum resources; `messenger` async dispatch (`202`); opt-in `inventory` auto-discovery. |
-| [**ADR 0006**](https://github.com/Veyrheim/veyrheim/blob/main/docs/adr/0006-http-caching.md) | HTTP Caching | HTTP caching (`veyrheim-cache`) uses embedded zero-unsafe SHA-256 strong `ETag`, `If-None-Match` -> `304`, `Cache-Control`, `Vary`, `Last-Modified`, `Cache-Tags`, and `CachePurger` (`VarnishBanPurger` + `InMemoryCachePurger`). |
-| [**ADR 0007**](https://github.com/Veyrheim/veyrheim/blob/main/docs/adr/0007-cli-console-and-migrations.md) | CLI Console & SQL Migrations | Full `veyrheim-cli` console with colon commands and kebab-case aliases, 3-tier app introspection (`BuiltApp::handle_cli_hook()`, live OpenAPI URL, and static `syn` AST fallback), 13 `make:*` generators with idempotent `src/lib.rs` auto-wiring, SQL-first migrations (`-- migrate:up` and `-- migrate:down`) tracked in `_veyrheim_migrations` with FNV-1a checksums, built-in `notify` hot reload in `veyrheim serve`, and `clap_complete` shell completions. |
+| [ADR 0001](https://github.com/Veyrheim/veyrheim/blob/main/docs/adr/0001-architecture.md) | Core architecture | Native RPITIT async traits (`impl Future<Output = ...> + Send`) with internal object-safe `Erased*` bridges. Typed `TypeId` `StateRegistry` validated fail-fast at `App::build()`. Pure contract resources with explicit per-operation providers and processors. |
+| [ADR 0002](https://github.com/Veyrheim/veyrheim/blob/main/docs/adr/0002-content-negotiation-and-jsonld.md) | Content negotiation and `@context` | Strict `application/ld+json` (`406`) and `application/ld+json` or `application/merge-patch+json` (`415`) by default. Opt-in `App::allow_json_media_type_alias(true)`. External `/contexts/{ShortName}` default with inline `@context` option. |
+| [ADR 0003](https://github.com/Veyrheim/veyrheim/blob/main/docs/adr/0003-validation-crate.md) | Validation engine | Selected `garde` behind Veyrheim's `ValidateResource` trait and lifetime-free `ValidationContext` to support per-operation validation groups without leaking validation crate types. |
+| [ADR 0004](https://github.com/Veyrheim/veyrheim/blob/main/docs/adr/0004-data-layer.md) | Data layer design | Exhaustive `{Resource}Filterable` enum mapped via `IntoSimpleExpr`. Route-validated `Iri<T>` (`400`) paired with explicit `ensure_iri_exists` (`422`). `Embedded<T>` with `max_depth`, typed subresource `UriVariables`, `PUT`, `name_converter`, named DTO groups, and field declaration order preservation. |
+| [ADR 0005](https://github.com/Veyrheim/veyrheim/blob/main/docs/adr/0005-extensibility-and-security.md) | Extensibility and security | Compile-time parsed `SecurityExpr` AST, typed `security_fn` guards, `SecurityVoter`, and pluggable `Authenticator`. Six `LifecycleHook` stages (`PreRead` through `PostProcess`), `App::decorate_*`, custom operations with typed `input` and `output` DTOs, unit-variant enum resources, `messenger` async dispatch (`202`), and opt-in `inventory` auto-discovery. |
+| [ADR 0006](https://github.com/Veyrheim/veyrheim/blob/main/docs/adr/0006-http-caching.md) | HTTP caching | `veyrheim-cache` provides zero-`unsafe` strong SHA-256 `ETag`, `If-None-Match` conditional `304`, `Cache-Control`, `Vary`, `Last-Modified` helpers, `Cache-Tags`, and `CachePurger` (`VarnishBanPurger` and `InMemoryCachePurger`). |
+| [ADR 0007](https://github.com/Veyrheim/veyrheim/blob/main/docs/adr/0007-cli-console-and-migrations.md) | CLI console and SQL migrations | `veyrheim-cli` console with 41 colon commands and kebab-case aliases, 3-tier `AppManifest` introspection (`BuiltApp::handle_cli_hook()`, live OpenAPI URL, static `syn` fallback), 13 `make:*` generators with idempotent `src/lib.rs` wiring, SQL-first migrations tracked in `_veyrheim_migrations` with FNV-1a checksums, built-in `notify` hot reload, and dynamic `clap_complete` completions. |
+
+## Next steps
+
+<Cards>
+  <Card title="Workspace overview" href="/docs/architecture/overview">
+    Explore the ten-crate workspace structure and the Bookstore vertical-slice layout.
+  </Card>
+  <Card title="JSON-LD & Hydra" href="/docs/hypermedia/jsonld-and-hydra">
+    See ADR 0002 in practice with strict content negotiation and Hydra discovery routes.
+  </Card>
+  <Card title="Authentication & security" href="/docs/production/security">
+    See ADR 0005 in practice with compile-time security expressions, voters, and JWT auth.
+  </Card>
+  <Card title="HTTP caching & invalidation" href="/docs/production/caching">
+    See ADR 0006 in practice with SHA-256 ETags, Cache-Tags, and Varnish BAN invalidation.
+  </Card>
+</Cards>

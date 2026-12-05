@@ -1,0 +1,254 @@
+---
+title: JSON-LD and Hydra
+description: Strict media type negotiation, external and inline @context modes, Hydra Entrypoint, /docs.jsonld, Link headers, and Hydra error responses.
+---
+
+JSON-LD and Hydra is the only wire format in Veyrheim. Every item, collection, entrypoint, context document, and error response uses `application/ld+json` generated from the static `ResourceMetadata` built at compile time.
+
+## Content negotiation
+
+Veyrheim enforces RFC 9110 media type rules on every API request. Every JSON-LD response sets `Content-Type: application/ld+json; charset=utf-8`.
+
+| Header or method | Accepted values | Failure response |
+| --- | --- | --- |
+| `Accept` on any API route | Missing header, `application/ld+json`, `application/*`, or `*/*` with `q > 0` | `406 Not Acceptable` with a `hydra:Error` body |
+| `Content-Type` on `POST` and `PUT` | `application/ld+json` (optional parameters such as `; charset=utf-8` are allowed) | `415 Unsupported Media Type` with a `hydra:Error` body |
+| `Content-Type` on `PATCH` | `application/merge-patch+json` (RFC 7396) | `415 Unsupported Media Type` with a `hydra:Error` body |
+| `GET`, `HEAD`, and `DELETE` | Request body is not required and `Content-Type` is not checked | None |
+
+In strict mode (the default), sending `Accept: application/json`, `Accept: text/html`, `Accept: application/xml`, or `Accept: application/ld+json;q=0` returns `406 Not Acceptable`. Sending `Content-Type: application/json` on `POST` or `PUT` returns `415 Unsupported Media Type`.
+
+Documentation endpoints keep their own media types. `/api/docs.json` returns `application/json`, `/api/schemas/*.json` returns `application/schema+json; charset=utf-8`, and Swagger UI, ReDoc, and Scalar return HTML.
+
+### Accepting application/json as an alias
+
+If you integrate legacy HTTP clients or gateways that send `application/json`, enable the compatibility alias on `App`.
+
+```rust title="src/lib.rs" lineNumbers
+use veyrheim::App;
+
+let app = App::new()
+    .prefix("/api")
+    .allow_json_media_type_alias(true)
+    .state(db.clone())
+    .resource::<Book>()
+    .build()?;
+```
+
+When `allow_json_media_type_alias(true)` is active, Veyrheim accepts `Accept: application/json` and `Content-Type: application/json` on `POST` and `PUT`. Responses still use `Content-Type: application/ld+json; charset=utf-8` with full JSON-LD envelopes, and `PATCH` still requires `Content-Type: application/merge-patch+json`.
+
+## Context emission modes
+
+JSON-LD lets each response reference `@context` externally or embed it inline. Veyrheim defaults to `ContextMode::External` to keep response payloads small and allow clients to cache context documents.
+
+Call `App::jsonld_context_mode` to switch to `ContextMode::Inline` when clients need self-contained JSON-LD objects without a second HTTP request.
+
+```rust title="src/lib.rs" lineNumbers
+use veyrheim::jsonld::ContextMode;
+use veyrheim::App;
+
+let app = App::new()
+    .prefix("/api")
+    .jsonld_context_mode(ContextMode::Inline)
+    .state(db.clone())
+    .resource::<Book>()
+    .build()?;
+```
+
+With `ContextMode::External`, a `Book` item emits `"@context": "/api/contexts/Book"`. With `ContextMode::Inline`, the item embeds `@vocab`, `hydra`, and every declared property `iri` directly inside `@context`.
+
+```json title="Inline @context in a Book response" lineNumbers
+{
+  "@context": {
+    "@vocab": "/api/docs.jsonld#",
+    "hydra": "http://www.w3.org/ns/hydra/core#",
+    "title": "https://schema.org/name",
+    "author": "https://schema.org/author"
+  },
+  "@id": "/api/books/019501a0-0000-7000-8000-000000000001",
+  "@type": "https://schema.org/Book",
+  "id": "019501a0-0000-7000-8000-000000000001",
+  "title": "Dune",
+  "author": "/api/authors/019501a0-0000-7000-8000-000000000002"
+}
+```
+
+## Automatic Hydra endpoints
+
+Calling `App::build()` pre-serializes and mounts the Hydra discovery routes once at startup, so serving them has zero per-request serialization cost. When you configure `App::prefix("/api")`, every framework route mounts under `/api` and `/` remains free for your frontend or landing page.
+
+| Route (with `.prefix("/api")`) | Purpose |
+| --- | --- |
+| `GET /api` | Hydra API Entrypoint linking to every registered resource collection. |
+| `GET /api/contexts/{ShortName}` | Standalone JSON-LD `@context` for one resource, mapping `@vocab`, `hydra`, custom IRIs, and `@type: "@id"` for `Iri<T>` relations. |
+| `GET /api/contexts/Entrypoint` | Standalone `@context` for the Entrypoint document. |
+| `GET /api/contexts/Error` | Standalone `@context` for `hydra:Error` responses. |
+| `GET /api/contexts/ConstraintViolation` | Standalone `@context` for `422` validation responses. |
+| `GET /api/docs.jsonld` | Complete `hydra:ApiDocumentation` describing classes, properties, RDF ranges, operations, status codes, and deprecation flags. |
+
+The Hydra Entrypoint converts each registered resource's `short_name` to lowerCamelCase and maps it to that resource's collection path.
+
+```json title="GET /api" lineNumbers
+{
+  "@context": "/api/contexts/Entrypoint",
+  "@id": "/api",
+  "@type": "Entrypoint",
+  "author": "/api/authors",
+  "book": "/api/books",
+  "review": "/api/reviews",
+  "bookStatus": "/api/book-statuses",
+  "featuredQuote": "/api/quotes"
+}
+```
+
+Use `App::entrypoint_path` to move the Entrypoint to a custom path, or call `App::disable_entrypoint` to omit the route completely.
+
+```rust title="src/lib.rs" lineNumbers
+use veyrheim::App;
+
+// Move the Entrypoint to /api/entrypoint
+let with_custom_entrypoint = App::new()
+    .prefix("/api")
+    .entrypoint_path("/entrypoint")
+    .state(db.clone())
+    .resource::<Book>()
+    .build()?;
+
+// Or disable the Entrypoint route
+let without_entrypoint = App::new()
+    .prefix("/api")
+    .disable_entrypoint()
+    .state(db.clone())
+    .resource::<Book>()
+    .build()?;
+```
+
+Every API response, including items, collections, contexts, schemas, and errors, carries the RFC 8288 `Link` header advertising `hydra:ApiDocumentation`.
+
+```http title="RFC 8288 Hydra discovery header" lineNumbers
+Content-Type: application/ld+json; charset=utf-8
+Link: </api/docs.jsonld>; rel="http://www.w3.org/ns/hydra/core#apiDocumentation"
+```
+
+## Schema.org types and property IRIs
+
+Add `types = [...]` on a resource and `iri = "..."` on individual fields to align your JSON-LD vocabulary with shared ontologies such as [Schema.org](https://schema.org/).
+
+```rust title="src/book/mod.rs" lineNumbers
+use uuid::Uuid;
+use veyrheim::{ApiResource, Iri};
+
+#[derive(ApiResource, Default, Clone, Debug)]
+#[api(
+    short_name = "Book",
+    path = "/api/books",
+    types = ["https://schema.org/Book"],
+    operations(get(provider = BookItemProvider)),
+)]
+pub struct Book {
+    #[api(read, identifier)]
+    pub id: Uuid,
+    #[api(read, write, iri = "https://schema.org/name")]
+    pub title: String,
+    #[api(read, write, iri = "https://schema.org/author")]
+    pub author: Iri<Author>,
+}
+```
+
+Veyrheim emits the standalone context at `GET /api/contexts/Book` and automatically marks `Iri<T>` fields with `"@type": "@id"`.
+
+```json title="GET /api/contexts/Book" lineNumbers
+{
+  "@context": {
+    "@vocab": "/api/docs.jsonld#",
+    "hydra": "http://www.w3.org/ns/hydra/core#",
+    "id": "Book/id",
+    "title": "https://schema.org/name",
+    "author": {
+      "@id": "https://schema.org/author",
+      "@type": "@id"
+    }
+  }
+}
+```
+
+When a resource declares one IRI in `types`, `@type` serializes as that string. When a resource declares multiple IRIs, `@type` serializes as a JSON array. When `types` is omitted, `@type` defaults to `short_name`.
+
+## Hydra API documentation
+
+`GET /api/docs.jsonld` serves a `hydra:ApiDocumentation` graph listing `#Entrypoint`, every registered resource class, `hydra:Error`, and `#ConstraintViolation`.
+
+For each resource class, Veyrheim documents:
+
+- `hydra:supportedProperty` entries with `hydra:required`, `hydra:readable`, `hydra:writeable`, RDF `range` types (`xmls:string`, `xmls:integer`, `xmls:decimal`, `xmls:boolean`, `xmls:dateTime`, or target class IRIs), and `@type: "hydra:Link"` for `Iri<T>` relations.
+- `hydra:supportedOperation` entries with `hydra:method`, `expects`, `returns`, `hydra:statusCodes`, and `owl:deprecated: true` on deprecated operations.
+
+When you call `App::docs("/docs")`, Hydra documentation inherits the OpenAPI title and description and mounts at `{prefix}{docs_path}.jsonld`. You can customize the path and metadata independently with `App::hydra_docs_path` and `App::hydra_docs_info`.
+
+```rust title="src/lib.rs" lineNumbers
+use veyrheim::jsonld::HydraDocInfo;
+use veyrheim::App;
+
+let built = App::new()
+    .prefix("/api")
+    .hydra_docs_path("/vocab.jsonld")
+    .hydra_docs_info(
+        HydraDocInfo::new("Bookstore API", "/api/vocab.jsonld")
+            .with_description("Hypermedia catalog API."),
+    )
+    .state(db.clone())
+    .resource::<Book>()
+    .build()?;
+
+let hydra_doc = built.hydra_docs();
+```
+
+## Hydra error responses
+
+All runtime and transport errors (`400`, `401`, `403`, `404`, `406`, `409`, `415`, `500`) serialize as `hydra:Error` documents carrying RFC 9457 Problem Details fields.
+
+```json title="404 Not Found (hydra:Error)" lineNumbers
+{
+  "@context": "/api/contexts/Error",
+  "@id": "/api/errors/404",
+  "@type": "hydra:Error",
+  "title": "Not Found",
+  "detail": "Book 019501a0-0000-7000-8000-000000000999 was not found",
+  "status": 404,
+  "type": "/errors/404"
+}
+```
+
+Validation failures (`422 Unprocessable Entity`) serialize as `ConstraintViolation` documents listing every failing property path and message.
+
+```json title="422 Unprocessable Entity (ConstraintViolation)" lineNumbers
+{
+  "@context": "/api/contexts/ConstraintViolation",
+  "@id": "/validation_errors/constraint_violation",
+  "@type": "ConstraintViolation",
+  "title": "An error occurred",
+  "detail": "title: length is lower than 1",
+  "status": 422,
+  "type": "/validation_errors/constraint_violation",
+  "violations": [
+    {
+      "propertyPath": "title",
+      "message": "length is lower than 1"
+    }
+  ]
+}
+```
+
+## Next steps
+
+<Cards>
+  <Card title="OpenAPI, JSON Schema & UIs" href="/docs/hypermedia/openapi-and-uis">
+    Publish OpenAPI 3.1 specs, Draft 2020-12 schemas, Swagger UI, ReDoc, and Scalar.
+  </Card>
+  <Card title="Operations" href="/docs/core/operations">
+    Configure status overrides, Deprecation and Sunset headers, and custom DTO operations.
+  </Card>
+  <Card title="Validation" href="/docs/data/validation">
+    Add garde rules and per-operation validation groups that produce ConstraintViolation responses.
+  </Card>
+</Cards>

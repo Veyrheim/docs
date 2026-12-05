@@ -1,0 +1,110 @@
+---
+title: Project structure
+description: Understand the vertical-slice directory layout created by veyrheim new and veyrheim make:resource.
+---
+
+Veyrheim organizes applications into vertical resource slices. Each API resource lives in its own folder under `src/` with the pure API contract in `mod.rs` and its persistence, mapping, read providers, and write processors in sibling submodules.
+
+## Generated application layout
+
+Running `veyrheim new acme-api --resource Product --db sqlite` creates this directory tree:
+
+<Files>
+  <Folder name="acme-api" defaultOpen>
+    <File name="Cargo.toml" />
+    <File name=".env" />
+    <File name=".env.example" />
+    <File name=".gitignore" />
+    <File name="README.md" />
+    <Folder name="migrations" defaultOpen>
+      <File name="0001_create_products.sql" />
+    </Folder>
+    <Folder name="seeds">
+      <File name=".gitkeep" />
+    </Folder>
+    <Folder name="src" defaultOpen>
+      <File name="lib.rs" />
+      <File name="main.rs" />
+      <Folder name="product" defaultOpen>
+        <File name="mod.rs" />
+        <Folder name="entity">
+          <File name="mod.rs" />
+        </Folder>
+        <Folder name="mapper">
+          <File name="mod.rs" />
+        </Folder>
+        <Folder name="provider" defaultOpen>
+          <File name="mod.rs" />
+          <File name="item.rs" />
+          <File name="collection.rs" />
+        </Folder>
+        <Folder name="processor" defaultOpen>
+          <File name="mod.rs" />
+          <File name="create.rs" />
+          <File name="update.rs" />
+          <File name="delete.rs" />
+        </Folder>
+      </Folder>
+    </Folder>
+    <Folder name="tests" defaultOpen>
+      <File name="api_test.rs" />
+    </Folder>
+  </Folder>
+</Files>
+
+## Inside a resource slice
+
+Keeping each resource in its own module tree keeps persistence boundaries visible at the filesystem level:
+
+- **`src/<resource>/mod.rs`** defines the `#[derive(ApiResource)]` struct, its `#[api(...)]` attributes, and its `#[garde(...)]` rules. It never imports database tables or column enums.
+- **`src/<resource>/entity/mod.rs`** holds the SeaORM `DeriveEntityModel` row model and table relations. You can rename database columns or split tables here without changing the public API struct.
+- **`src/<resource>/mapper/mod.rs`** translates rows into API resources (`to_product`) and maps `{Resource}Filterable` enum variants to SeaORM columns (`product_column`).
+- **`src/<resource>/provider/`** implements `ItemProvider` (`item.rs`), `CollectionProvider` (`collection.rs`), and any subresource providers (such as `author_books.rs`).
+- **`src/<resource>/processor/`** implements `Processor` for `create.rs`, `update.rs`, `delete.rs`, and any custom actions (such as `discount.rs`).
+
+Non-SQL resources drop `entity/` and `mapper/` completely. In the Bookstore example, `src/quote/` contains only `mod.rs` and `provider/mod.rs`, while the read-only `BookStatus` enum in `src/status/mod.rs` is a single 20-line file with no providers or processors.
+
+## Application entry points
+
+Veyrheim splits application assembly from binary startup across two files:
+
+- **`src/lib.rs`** exports `init_db` and `build_app`, returning `Result<BuiltApp, BuildError>`. Putting `build_app` in the library crate lets `tests/api_test.rs` construct the exact production router in-process.
+- **`src/main.rs`** initializes `tracing_subscriber`, loads `.env.local` and `.env` with `dotenvy`, reads `BIND_ADDR` and the required `DATABASE_URL` environment variable, connects to the database, builds the app, checks `app.handle_cli_hook().await?`, and serves `app.into_router()` with `axum::serve`.
+
+<Callout title="Keep app.handle_cli_hook() in main.rs" type="info">
+`BuiltApp::handle_cli_hook()` intercepts internal manifest and cache-purge flags invoked by the `veyrheim` CLI. Keeping it before `TcpListener::bind` lets `veyrheim route:list`, `veyrheim about`, `veyrheim debug:resource`, and `veyrheim cache:purge` inspect your compiled application without opening a network port.
+</Callout>
+
+## Migrations and tests
+
+- **`migrations/`** stores plain SQL files containing `-- migrate:up` and `-- migrate:down` sections. Run `veyrheim migrations:diff` after adding or editing an entity, then apply changes with `veyrheim migrations:migrate`.
+- **`tests/api_test.rs`** uses `veyrheim_test::TestClient` to exercise full HTTP request pipelines against a temporary `.sqlite` file on SQLite, or against `TEST_DATABASE_URL` and `DATABASE_URL` on PostgreSQL and MySQL, never `:memory:`.
+
+## Adding new resources
+
+Generate a new vertical slice with `veyrheim make:resource`:
+
+```bash
+veyrheim make:resource Article --fields "title:String,views:i32,summary:Option<String>"
+veyrheim migrations:diff
+veyrheim migrations:migrate
+```
+
+Both `make:resource` and `make:entity` always generate a time-ordered UUID v7 primary key (`id: Uuid`, assigned with `Uuid::now_v7()`), so you omit `id` from `--fields`. Running `veyrheim make:resource` without flags starts an interactive wizard that can also append fields to an existing resource.
+
+## Next steps
+
+<Cards>
+  <Card title="API resources" href="/docs/core/resources">
+    Learn how to configure resource contracts, DTOs, name converters, and enum resources.
+  </Card>
+  <Card title="Providers and processors" href="/docs/core/providers-and-processors">
+    Understand ItemProvider, CollectionProvider, Processor, and startup state injection.
+  </Card>
+  <Card title="CLI and codegen" href="/docs/tooling/cli-and-codegen">
+    See every make:*, migrations:*, and route:* command in veyrheim-cli.
+  </Card>
+  <Card title="Workspace architecture" href="/docs/architecture/overview">
+    Review the internal crate graph and design boundaries of Veyrheim itself.
+  </Card>
+</Cards>

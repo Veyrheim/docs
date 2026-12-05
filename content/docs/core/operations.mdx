@@ -1,0 +1,240 @@
+---
+title: Operations
+description: Configure standard CRUD routes, PUT and RFC 7396 merge patch semantics, custom typed DTO operations, deprecation headers, and async messenger dispatch.
+---
+
+Every route on a Veyrheim resource is declared inside `#[api(operations(...))]`. The macro checks each operation's required roles at compile time and mounts the full HTTP request pipeline automatically.
+
+## Standard CRUD operations
+
+Veyrheim supports six built-in CRUD operations alongside `subresource(...)` and `custom(...)`:
+
+| Operation | HTTP method and route | Default status | `provider` | `processor` |
+| --- | --- | --- | --- | --- |
+| `get` | `GET {path}/{id}` | `200 OK` | Required (`ItemProvider`) | Forbidden |
+| `get_collection` | `GET {path}` | `200 OK` | Required (`CollectionProvider`) | Forbidden |
+| `post` | `POST {path}` | `201 Created` | Forbidden | Required (`Processor`) |
+| `put` | `PUT {path}/{id}` | `200 OK` | Required (`ItemProvider`) | Required (`Processor`) |
+| `patch` | `PATCH {path}/{id}` | `200 OK` | Required (`ItemProvider`) | Required (`Processor`) |
+| `delete` | `DELETE {path}/{id}` | `204 No Content` | Required (`ItemProvider`) | Required (`Processor`) |
+| `subresource` | `GET {custom_path}` | `200 OK` | Required (`CollectionProvider<R, Vars>`) | Forbidden |
+| `custom` | Explicit `method` and `path` | `200 OK` | Optional | Optional (at least one required) |
+
+Declare resource-level defaults with `#[api(provider = ..., processor = ...)]` when multiple operations share a handler. Operation-level declarations always override resource defaults.
+
+<Callout title="Compile-time operation validation" type="info">
+Omitting a required `provider` or `processor`, passing a `processor` to `get`, declaring duplicate standard operations, or passing a type that implements the wrong trait all fail in `rustc` with spanned errors.
+</Callout>
+
+## HTTP request pipelines
+
+Every request passes through a deterministic pipeline before and after your handler runs:
+
+1. **Content negotiation.** Verifies `Accept` (`406 Not Acceptable`) and `Content-Type` on writes (`415 Unsupported Media Type`). `POST` and `PUT` require `application/ld+json`, and `PATCH` requires `application/merge-patch+json`.
+2. **Authentication and pre-read hooks.** Runs your `Authenticator` (if registered) and `HookStage::PreRead`.
+3. **Path and query parsing.** Parses `{id}` or subresource URI variables (`400 Bad Request` on invalid segments). For collection reads, parses filters, ordering, sparse fieldsets, and pagination before calling your `CollectionProvider`.
+4. **Load existing item.** On `GET`, `PUT`, `PATCH`, and `DELETE`, calls `ItemProvider::provide` and returns `404 Not Found` on `Ok(None)`.
+5. **Security and deserialization.** Evaluates `security` rules and `security_fn`, deserializes `WriteDto`, `PatchDto`, or custom `Input`, validates `Iri<T>` routes (`400`), runs `garde` validation (`422`), and evaluates `security_post_denormalize` and `security_post_denormalize_fn`.
+6. **Process and serialize.** Invokes `Processor::process`, serializes the result as JSON-LD (applying property-level security redaction and `max_depth`), and appends the RFC 8288 Hydra `Link` header (`Location` and `Content-Location` on `POST`).
+
+## PUT versus PATCH
+
+Veyrheim implements distinct semantics for full replacement (`PUT`) and partial merge updates (`PATCH`). Both operations load the existing item first via `ItemProvider` (`404 Not Found` if missing) and pass it as `ctx.previous_data()` to your processor.
+
+- **`PUT`** (`Content-Type: application/ld+json`) deserializes `{Resource}Write` containing all writable fields, replaces every writable field on a clone of `previous_data`, and preserves non-writable fields such as `id` and `published_at`. Missing a required writable field fails with `400 Bad Request`.
+- **`PATCH`** (`Content-Type: application/merge-patch+json`) deserializes `{Resource}Patch`, where every writable field is wrapped in `PatchField<T>` following RFC 7396 three-state semantics:
+  - **Omitted key** becomes `PatchField::Absent` and keeps the existing value.
+  - **Explicit `null`** becomes `PatchField::Null`, clearing an `Option<T>` field to `None` or failing with `400 Bad Request` on a non-nullable field.
+  - **Concrete value** becomes `PatchField::Value(v)` and overwrites the field.
+
+```json title="PATCH /api/books/{id} (Content-Type: application/merge-patch+json)"
+{
+  "price": "14.99",
+  "summary": null
+}
+```
+
+In the payload above, `price` updates to `14.99`, `summary` clears to `None`, and omitted fields (`title`, `published_year`, `author`) remain unchanged.
+
+## Custom operations with typed DTOs
+
+Use `custom(...)` for actions that do not fit standard CRUD routes. Pair `input = ...` and `output = ...` with any `custom(...)`, `post(...)`, `put(...)`, or `patch(...)` operation to accept and return dedicated Serde DTOs instead of the resource struct:
+
+```rust title="src/book/mod.rs" lineNumbers
+custom(
+    name = "apply_discount",
+    method = "POST",
+    path = "/api/books/{id}/discount",
+    provider = BookItemProvider,
+    processor = ApplyBookDiscountProcessor,
+    input = DiscountInput,
+    output = DiscountOutput,
+    security = "is_granted('ROLE_ADMIN')",
+    security_message = "Administrator role required to apply catalog discounts.",
+    summary = "Apply a percentage discount to a book (ROLE_ADMIN)",
+    status = 200,
+),
+```
+
+Implement `Processor<Book, DiscountInput, DiscountOutput>` so `process` receives the typed `DiscountInput`, reads the loaded `Book` from `ctx.previous_data()`, and returns `Option<DiscountOutput>`:
+
+```rust title="src/book/processor/discount.rs" lineNumbers
+use rust_decimal::Decimal;
+use sea_orm::ActiveValue::Set;
+use sea_orm::{ActiveModelTrait, DatabaseConnection};
+use serde::{Deserialize, Serialize};
+use veyrheim::orm::OrmResultExt;
+use veyrheim::{ApiError, ProcessContext, Processor, processor};
+
+use crate::book::{Book, entity};
+
+#[derive(Debug, Deserialize)]
+pub struct DiscountInput {
+    pub percent: u8,
+}
+
+#[derive(Debug, Serialize)]
+pub struct DiscountOutput {
+    pub book: String,
+    pub original_price: Decimal,
+    pub discounted_price: Decimal,
+    pub percent: u8,
+}
+
+#[processor(db: DatabaseConnection)]
+impl Processor<Book, DiscountInput, DiscountOutput> for ApplyBookDiscountProcessor {
+    async fn process(
+        &self,
+        input: DiscountInput,
+        ctx: &ProcessContext<Book>,
+    ) -> Result<Option<DiscountOutput>, ApiError> {
+        if input.percent == 0 || input.percent > 90 {
+            return Err(ApiError::bad_request(
+                "Discount `percent` must be between 1 and 90.",
+            ));
+        }
+        let prev = ctx
+            .previous_data()
+            .ok_or_else(|| ApiError::not_found("Book was not found."))?;
+
+        let factor = Decimal::from(100 - u32::from(input.percent)) / Decimal::from(100);
+        let new_price = (prev.price * factor).round_dp(2);
+
+        entity::ActiveModel {
+            id: Set(prev.id),
+            price: Set(new_price),
+            ..Default::default()
+        }
+        .update(&self.db)
+        .await
+        .into_api_error()?;
+
+        Ok(Some(DiscountOutput {
+            book: format!("/api/books/{}", prev.id),
+            original_price: prev.price,
+            discounted_price: new_price,
+            percent: input.percent,
+        }))
+    }
+}
+```
+
+Veyrheim automatically wraps JSON object outputs returned by `DiscountOutput` with `@context` and `@type` so custom operations stay valid JSON-LD documents.
+
+## Status overrides, deprecation, and sunset
+
+Each operation accepts metadata and HTTP header overrides directly inside `operations(...)`:
+
+```rust title="src/book/mod.rs" lineNumbers
+operations(
+    get(
+        provider = BookItemProvider,
+        summary = "Retrieve a single catalog book",
+        deprecated = "Use /api/v2/books/{id} instead.",
+        sunset = "Thu, 31 Dec 2026 23:59:59 GMT",
+    ),
+    post(
+        processor = CreateBookProcessor,
+        status = 201,
+        validation_groups = ["Default", "create"],
+        normalization_groups = ["book:detail"],
+        denormalization_groups = ["book:write"],
+    ),
+)
+```
+
+- **`status = 202`** overrides the default HTTP status code (validated at compile time to be between `100` and `599`).
+- **`summary = "..."`** populates OpenAPI 3.1 and `hydra:ApiDocumentation` operation summaries.
+- **`deprecated`** or **`deprecated = "reason"`** marks the operation deprecated in OpenAPI 3.1 and emits `Deprecation: true` on successful HTTP responses.
+- **`sunset = "..."`** emits the RFC 8594 `Sunset` HTTP response header.
+- **`cache(...)`** overrides resource-level HTTP caching headers for that operation. See [HTTP caching](/docs/production/caching).
+- **`security`**, **`security_post_denormalize`**, **`security_fn`**, **`security_post_denormalize_fn`**, and **`security_message`** control authorization. See [Security](/docs/production/security).
+
+## Async dispatch with `messenger`
+
+For write operations that enqueue background jobs rather than completing synchronously, add `messenger` (or `messenger = true`) to the operation and bind an `AsyncDispatchProcessor<D, Input>` wrapping a `MessageDispatcher`:
+
+```rust title="src/import/mod.rs" lineNumbers
+use serde::Serialize;
+use serde_json::Value;
+use uuid::Uuid;
+use veyrheim::{ApiError, ApiResource, AsyncDispatchProcessor, AsyncMessage, MessageDispatcher};
+
+pub struct QueueDispatcher {
+    // Queue client (Kafka, NATS, RabbitMQ, SQS, or channel)
+}
+
+impl MessageDispatcher for QueueDispatcher {
+    async fn dispatch(&self, message: AsyncMessage<Value>) -> Result<(), ApiError> {
+        tracing::info!(
+            operation = %message.operation_name,
+            resource = %message.resource_short_name,
+            "enqueued async message"
+        );
+        Ok(())
+    }
+}
+
+#[derive(ApiResource, Default, Clone, Debug, Serialize)]
+#[api(
+    short_name = "AuditJob",
+    path = "/api/audit-jobs",
+    operations(
+        post(processor = AsyncDispatchProcessor<QueueDispatcher, AuditJob>, messenger),
+    ),
+)]
+pub struct AuditJob {
+    #[api(read, identifier)]
+    pub id: Uuid,
+    #[api(read, write)]
+    pub action: String,
+}
+```
+
+The input type passed to `AsyncDispatchProcessor<D, Input>` must implement `serde::Serialize`. Register the processor on `App`:
+
+```rust title="src/lib.rs" lineNumbers
+App::new()
+    .processor(AsyncDispatchProcessor::<QueueDispatcher, AuditJob>::new(QueueDispatcher {}))
+    .resource::<AuditJob>()
+    .build()?
+```
+
+Setting `messenger` changes the operation's default HTTP status code to `202 Accepted` (unless you also set an explicit `status = ...`). `AsyncDispatchProcessor` serializes the validated input, `previous_data`, operation metadata, and authenticated `Principal` into `AsyncMessage<Value>`, passes it to `MessageDispatcher::dispatch`, and returns `Ok(None)` so Veyrheim sends `202 Accepted` with an empty body.
+
+## Next steps
+
+<Cards>
+  <Card title="Relations and subresources" href="/docs/data/relations-and-subresources">
+    Declare subresource routes with typed uri_variables and model Iri and Embedded relations.
+  </Card>
+  <Card title="Validation" href="/docs/data/validation">
+    Enforce garde rules and per-operation validation_groups before processors run.
+  </Card>
+  <Card title="Security" href="/docs/production/security">
+    Guard operations with compile-time expressions, typed Rust guards, and voters.
+  </Card>
+  <Card title="Extensibility" href="/docs/production/extensibility">
+    Add LifecycleHook stages and decorate providers or processors without editing contracts.
+  </Card>
+</Cards>

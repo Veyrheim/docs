@@ -1,5 +1,27 @@
 {
   "$schema": "https://openapi.vercel.sh/vercel.json",
+  "redirects": [
+    {
+      "source": "/docs/guides/data-layer",
+      "destination": "/docs/data/filters-and-sorting",
+      "permanent": true
+    },
+    {
+      "source": "/docs/guides/hydra-and-docs",
+      "destination": "/docs/hypermedia/jsonld-and-hydra",
+      "permanent": true
+    },
+    {
+      "source": "/docs/guides/extensibility-and-security",
+      "destination": "/docs/production/security",
+      "permanent": true
+    },
+    {
+      "source": "/docs/guides/caching",
+      "destination": "/docs/production/caching",
+      "permanent": true
+    }
+  ],
   "rewrites": [
     {
       "source": "/install",

@@ -1,0 +1,236 @@
+---
+title: Filters and sorting
+description: Declare typed query filters, exhaustive Filterable column mappings, related-property filters, sparse fieldsets, and custom filters.
+---
+
+Veyrheim parses and validates every query filter, sort directive, and sparse fieldset before your `CollectionProvider` runs. Because API resources carry zero database column attributes, `#[derive(ApiResource)]` generates an exhaustive `{Resource}Filterable` enum so `rustc` verifies that every filterable or sortable property maps to a column in your provider.
+
+## Declaring filters and sortable properties
+
+Annotate resource fields with `filter(...)` and `sortable`, and configure default ordering, sparse fieldsets, related-property filters, and custom filters on the struct:
+
+```rust title="src/book/mod.rs" lineNumbers
+#[derive(ApiResource, garde::Validate, Default, Clone, Debug)]
+#[garde(allow_unvalidated)]
+#[api(
+    short_name = "Book",
+    path = "/api/books",
+    property_filter,
+    order(title = "asc"),
+    related_filter(path = "author.name", kind = "search", strategy = "partial", case_insensitive),
+    operations(
+        get_collection(provider = BookCollectionProvider),
+    ),
+)]
+pub struct Book {
+    #[api(read, identifier)]
+    pub id: Uuid,
+
+    #[api(read, write, filter(search = "partial", case_insensitive), sortable)]
+    pub title: String,
+
+    #[api(read, write, filter(range), sortable)]
+    pub price: Decimal,
+
+    #[api(read, write, filter(exists))]
+    pub summary: Option<String>,
+
+    #[api(read, write, filter(numeric), sortable)]
+    pub published_year: i32,
+
+    #[api(read, write, filter(exact))]
+    pub author: Iri<Author>,
+
+    #[api(read, filter(date), sortable)]
+    pub published_at: DateTime<Utc>,
+}
+```
+
+Every field listed inside struct-level `order(...)` must also carry `#[api(sortable)]`. Missing `#[api(sortable)]` fails at compile time.
+
+## Built-in filter reference
+
+Veyrheim ships seven field filters, ordering, and sparse fieldsets:
+
+| Filter | Attribute syntax | Query syntax |
+| --- | --- | --- |
+| Search | `filter(search = "exact" \| "partial" \| "start" \| "end" \| "word_start", case_insensitive)` | `?title=Dune` or `?title[]=Dune&title[]=Hyperion` |
+| Exact | `filter(exact)` | `?author=/api/authors/{id}` or `?author={id}` (also supports `author[]=...`) |
+| Range | `filter(range)` | `?price[gt]=10`, `[gte]=`, `[lt]=`, `[lte]=`, `[between]=10..50` |
+| Date | `filter(date)` or `filter(date = "exclude_null" \| "include_null_before" \| "include_null_after")` | `?published_at[before]=...`, `[strictly_before]=`, `[after]=`, `[strictly_after]=` |
+| Boolean | `filter(boolean)` | `?active=true`, `false`, `1`, or `0` |
+| Numeric | `filter(numeric)` | `?published_year=1965` or `?published_year[]=1965&published_year[]=1951` |
+| Exists | `filter(exists)` | `?exists[summary]=true` or `?exists[summary]=false` |
+| Order | `sortable` + optional struct-level `order(title = "asc")` | `?order[title]=desc&order[price]=asc` |
+| Sparse fieldsets | Struct-level `#[api(property_filter)]` | `?properties[]=title&properties[]=price` or `?properties=title,price` |
+
+Date filters accept RFC 3339 timestamps (such as `2026-01-15T12:00:00Z`) and `YYYY-MM-DD` calendar dates (interpreted as `00:00:00Z`). Omitting the strategy on `filter(search)` defaults to `"partial"`, and omitting the null policy on `filter(date)` defaults to `"exclude_null"`.
+
+<Callout title="Pre-provider query validation" type="info">
+Invalid range bounds (`?price[between]=10-20`), unknown operators, unparseable dates or booleans, non-sortable keys (`?order[id]=asc`), or unknown `properties[]` names return `400 Bad Request` as a `hydra:Error` before `CollectionProvider::provide` is called.
+</Callout>
+
+## Exhaustive `{Resource}Filterable` mapping
+
+`#[derive(ApiResource)]` generates `BookFilterable` (one variant per filterable, sortable, or related-filter property) and `BookFilters` (holding strongly typed `Option<...>` fields for every filter).
+
+In your mapper module, match exhaustively on `{Resource}Filterable`:
+
+```rust title="src/book/mapper/mod.rs" lineNumbers
+use sea_orm::IntoSimpleExpr;
+use sea_orm::sea_query::SimpleExpr;
+
+use crate::author;
+use crate::book::{BookFilterable, entity};
+
+pub fn book_column(prop: BookFilterable) -> SimpleExpr {
+    match prop {
+        BookFilterable::Title => entity::Column::Title.into_simple_expr(),
+        BookFilterable::Price => entity::Column::Price.into_simple_expr(),
+        BookFilterable::Summary => entity::Column::Summary.into_simple_expr(),
+        BookFilterable::PublishedYear => entity::Column::PublishedYear.into_simple_expr(),
+        BookFilterable::Author => entity::Column::AuthorId.into_simple_expr(),
+        BookFilterable::PublishedAt => entity::Column::PublishedAt.into_simple_expr(),
+        BookFilterable::AuthorName => author::entity::Column::Name.into_simple_expr(),
+    }
+}
+```
+
+For single-table resources with no joined filters, return `entity::Column` directly:
+
+```rust title="src/review/mapper/mod.rs" lineNumbers
+pub const fn review_column(prop: ReviewFilterable) -> entity::Column {
+    match prop {
+        ReviewFilterable::ReviewerName => entity::Column::ReviewerName,
+        ReviewFilterable::Rating => entity::Column::Rating,
+        ReviewFilterable::Comment => entity::Column::Comment,
+        ReviewFilterable::CreatedAt => entity::Column::CreatedAt,
+    }
+}
+```
+
+Apply both filters and ordering in your `CollectionProvider` with `veyrheim::orm::OrmQueryExt`:
+
+```rust title="src/book/provider/collection.rs" lineNumbers
+use sea_orm::{DatabaseConnection, EntityTrait, JoinType, QuerySelect, RelationTrait};
+use veyrheim::orm::{OrmQueryExt, paginate};
+use veyrheim::{ApiError, CollectionContext, CollectionProvider, Page, provider};
+
+use crate::book::mapper::{book_column, to_book};
+use crate::book::{Book, entity};
+
+#[provider(db: DatabaseConnection)]
+impl CollectionProvider<Book> for BookCollectionProvider {
+    async fn provide(&self, ctx: &CollectionContext<Book>) -> Result<Page<Book>, ApiError> {
+        let mut query = entity::Entity::find();
+        if ctx.filters().author_name.is_some() {
+            query = query.join(JoinType::InnerJoin, entity::Relation::Author.def());
+        }
+        query = query
+            .apply_filters(ctx.filters(), book_column)
+            .apply_order(ctx.order(), book_column);
+        paginate(query, ctx.pagination(), &self.db, to_book).await
+    }
+}
+```
+
+Adding a new `filter(...)`, `sortable`, or `related_filter(...)` attribute to `Book` adds a variant to `BookFilterable`, causing `rustc` to fail in `book_column` until you map it. Non-SQL providers can inspect `ctx.filters().entries()` and `ctx.order().entries()` and match on the same `{Resource}Filterable` enum.
+
+## Filtering across related entities
+
+Declare `#[api(related_filter(...))]` on the resource struct to expose dotted query paths such as `?author.name=Frank`:
+
+```rust title="src/book/mod.rs" lineNumbers
+#[api(
+    short_name = "Book",
+    path = "/api/books",
+    related_filter(path = "author.name", kind = "search", strategy = "partial", case_insensitive),
+)]
+```
+
+`related_filter(...)` supports `kind` values `"search"` (default), `"exact"`, `"range"`, `"date"`, `"boolean"`, `"numeric"`, and `"exists"`. The macro turns `"author.name"` into:
+
+- `BookFilterable::AuthorName` for your exhaustive column mapper.
+- `ctx.filters().author_name` so your provider joins the `authors` table only when the client passes `?author.name=...`.
+
+## Sparse fieldsets
+
+Add `#[api(property_filter)]` to a resource struct to let clients request a subset of readable fields:
+
+```bash
+curl -s "http://127.0.0.1:3000/api/books?properties\[\]=title&properties\[\]=price" \
+  -H "Accept: application/ld+json"
+```
+
+Clients can also pass a comma-separated list (`?properties=title,price`). JSON-LD envelope fields (`@id` and `@type`) remain present on each item, property names honor `name_converter`, and requesting an unknown or write-only property returns `400 Bad Request`.
+
+## Writing a `CustomFilter`
+
+Implement `veyrheim::CustomFilter` for domain-specific query parameters that do not map to a single built-in operator:
+
+```rust title="src/book/filter.rs" lineNumbers
+use veyrheim::{ApiError, CustomFilter, FilterQueryParam, QueryParams};
+
+pub struct MinYearFilter;
+
+impl CustomFilter for MinYearFilter {
+    type Value = i32;
+
+    fn query_parameters() -> &'static [FilterQueryParam] {
+        &[FilterQueryParam {
+            variable: "min_year",
+            property: "published_year",
+            required: false,
+        }]
+    }
+
+    fn parse(query: &QueryParams) -> Result<Option<Self::Value>, ApiError> {
+        query
+            .get_one("min_year")?
+            .map(|raw| {
+                raw.parse::<i32>()
+                    .map_err(|_| ApiError::bad_request("min_year must be an integer."))
+            })
+            .transpose()
+    }
+}
+```
+
+Attach it to the resource with `#[api(custom_filter(name = "min_year", filter = MinYearFilter))]`:
+
+```rust title="src/book/mod.rs" lineNumbers
+#[api(
+    short_name = "Book",
+    path = "/api/books",
+    custom_filter(name = "min_year", filter = MinYearFilter),
+)]
+```
+
+Veyrheim adds `pub min_year: Option<i32>` to `BookFilters`, validates the query parameter before your provider runs, advertises `min_year` in `hydra:search` and OpenAPI 3.1, and lets your provider read `ctx.filters().min_year`:
+
+```rust title="src/book/provider/collection.rs" lineNumbers
+if let Some(min_year) = ctx.filters().min_year {
+    query = query.filter(entity::Column::PublishedYear.gte(min_year));
+}
+```
+
+## Hydra search discovery
+
+Whenever a resource declares field filters, `sortable` properties, `property_filter`, `related_filter`, or `custom_filter`, Veyrheim automatically attaches a `hydra:search` (`hydra:IriTemplate`) object to every collection response so hypermedia clients can discover supported query parameters. See [JSON-LD and Hydra](/docs/hypermedia/jsonld-and-hydra) for the exact template format.
+
+## Next steps
+
+<Cards>
+  <Card title="Pagination" href="/docs/data/pagination">
+    Combine filtered queries with numbered, partial, or keyset cursor pagination.
+  </Card>
+  <Card title="Relations and subresources" href="/docs/data/relations-and-subresources">
+    Filter by Iri references, embed nested resources, and add typed subresource routes.
+  </Card>
+  <Card title="JSON-LD and Hydra" href="/docs/hypermedia/jsonld-and-hydra">
+    Inspect the generated hydra:search IRI templates and collection views.
+  </Card>
+  <Card title="Providers and processors" href="/docs/core/providers-and-processors">
+    Review CollectionContext and how non-SQL providers consume BookFilters.
+  </Card>
+</Cards>

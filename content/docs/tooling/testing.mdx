@@ -1,39 +1,43 @@
 ---
-title: Testing with veyrheim-test
-description: In-process TestClient, JSON-LD / Hydra / JSON Schema assertions, and database-free InMemoryStore fakes.
+title: Testing
+description: Exercise full JSON-LD and Hydra pipelines in-process with TestClient, JSON Schema assertions, InMemoryStore, and StaticFixtureProvider.
 ---
 
-`veyrheim-test` lets you exercise full JSON-LD / Hydra request pipelines **in-process**, with zero
-network sockets and optionally zero database dependencies.
+`veyrheim-test` exercises full JSON-LD and Hydra HTTP request pipelines in-process, with zero network sockets and optional database-free fakes.
 
-Add it to `[dev-dependencies]` (or enable the `test-utils` feature on `veyrheim` to access it as
-`veyrheim::test`):
+Add `veyrheim-test` under `[dev-dependencies]` in `Cargo.toml`, or enable the `test-utils` feature on `veyrheim` to import it from `veyrheim::test`.
 
-```toml title="Cargo.toml"
+```toml title="Cargo.toml" lineNumbers
 [dev-dependencies]
 serde_json = "1"
 veyrheim-test = "0.1"
 ```
 
-## In-Process `TestClient`
+## Sending requests with TestClient
 
-`TestClient` wraps a `BuiltApp` or HTTP router and automatically sets:
+`TestClient` wraps a `BuiltApp` (`TestClient::from_app(app)`) or an `axum::Router` (`TestClient::new(router)`). It sets strict JSON-LD headers automatically:
 
-- `Accept: application/ld+json` on all requests (unless overridden via `get_with_headers` or
-  `with_header`).
+- `Accept: application/ld+json` on every request unless overridden with `with_header` or `get_with_headers`.
 - `Content-Type: application/ld+json` on `POST` and `PUT`.
 - `Content-Type: application/merge-patch+json` on `PATCH`.
 
-```rust title="tests/books_test.rs"
+Use `with_bearer_token(token)`, `with_header(name, value)`, and `anonymous()` to derive cloned clients for authenticated and unauthenticated checks. Use `send(method, uri, content_type, extra_headers, body)` for raw requests such as testing `406` and `415` negotiation errors.
+
+```rust title="tests/books_test.rs" lineNumbers
 use serde_json::json;
 use veyrheim_test::TestClient;
 
 let client = TestClient::from_app(app);
 let authed = client.with_bearer_token(jwt_token);
 
-// Create and validate against the resource's JSON Schema Draft 2020-12
+// Create a resource and validate the response against its JSON Schema Draft 2020-12
 let created = authed
-    .post("/api/books", &json!({ "title": "Dune", "author": "/api/authors/1" }))
+    .post("/api/books", &json!({
+        "title": "Dune",
+        "price": "19.99",
+        "published_year": 1965,
+        "author": author_iri,
+    }))
     .await;
 
 created
@@ -48,19 +52,28 @@ created
 
 let iri = created.json()["@id"].as_str().unwrap().to_owned();
 
-// Collection & Hydra pagination assertions
+// Verify collection pagination, hydra:view links, and collection JSON Schema
 client
-    .get("/api/books?page=1")
+    .get("/api/books?page=1&itemsPerPage=2")
     .await
     .assert_ok()
     .assert_matches_collection_schema::<Book>()
     .assert_hydra_collection(Some(3), 2)
     .assert_hydra_view(&json!({
-        "hydra:first": "/api/books?page=1",
-        "hydra:next": "/api/books?page=2",
+        "hydra:first": "/api/books?page=1&itemsPerPage=2",
+        "hydra:next": "/api/books?page=2&itemsPerPage=2",
     }));
 
-// Validation and Hydra error assertions
+// Verify conditional GET with ETag -> 304 Not Modified
+let first = client.get(&iri).await;
+let etag = first.assert_ok().assert_etag().to_owned();
+
+client
+    .get_with_headers(&iri, &[("if-none-match", &etag)])
+    .await
+    .assert_not_modified();
+
+// Verify 422 validation violations and 404 Hydra errors
 authed
     .post("/api/books", &json!({ "title": "" }))
     .await
@@ -72,42 +85,121 @@ client
     .assert_hydra_error(404);
 ```
 
-## Available Assertions
+## Assertion reference
 
-| Helper / Method | What it checks |
+`TestResponse` exposes raw accessors (`status()`, `headers()`, `header(name)`, `bytes()`, `text()`, `json()`, and `json_as::<T>()`) alongside chainable assertions.
+
+| Method | What it verifies |
 | --- | --- |
-| `assert_json_contains` | Recursive JSON subset match with exact JSON Pointer error paths |
-| `assert_matches_resource_schema::<R>` | Validates JSON-LD item payload against `R`'s JSON Schema Draft 2020-12 |
-| `assert_matches_collection_schema::<R>` | Validates `hydra:Collection` envelope, members, `hydra:view`, and `hydra:search` |
-| `assert_hydra_collection` | Checks `@type == "hydra:Collection"`, `hydra:member.len()`, and optional `hydra:totalItems` |
-| `assert_hydra_view` | Checks `hydra:view` (`@type == "hydra:PartialCollectionView"`) subset |
-| `assert_hydra_error` | Validates `HydraError` JSON Schema and HTTP status |
-| `assert_constraint_violation` | Validates `422` `ConstraintViolation` schema and checks a specific `propertyPath` |
-| `assert_jsonld_content_type` | Verifies `Content-Type: application/ld+json` |
-| `assert_hydra_link_header` | Verifies RFC 8288 `Link: </api/docs.jsonld>; rel="http://www.w3.org/ns/hydra/core#apiDocumentation"` |
-| `assert_etag` / `assert_header` | Checks caching and custom HTTP headers (`ETag`, `Cache-Control`, `Vary`, `Sunset`) |
+| `assert_status(code)` | Matches any exact `http::StatusCode` and prints the response body on failure. |
+| `assert_ok`, `assert_created`, `assert_accepted`, `assert_no_content`, `assert_not_modified` | Matches `200`, `201`, `202`, `204`, and `304` responses. |
+| `assert_bad_request`, `assert_unauthorized`, `assert_forbidden`, `assert_not_found`, `assert_not_acceptable`, `assert_unsupported_media_type`, `assert_unprocessable_entity` | Matches `400`, `401`, `403`, `404`, `406`, `415`, and `422` responses. |
+| `assert_json_contains(&subset)` | Recursive JSON subset match reporting exact JSON Pointer paths on mismatch. |
+| `assert_matches_resource_schema::<R>()` | Validates the JSON-LD item body against `R`'s JSON Schema Draft 2020-12. |
+| `assert_matches_collection_schema::<R>()` | Validates `hydra:Collection`, members, `hydra:view`, and `hydra:search` against `R`'s collection schema. |
+| `assert_hydra_collection(total, count)` | Checks `@type == "hydra:Collection"`, `hydra:member.len()`, and optional `hydra:totalItems`. |
+| `assert_hydra_view(&subset)` | Checks `@type == "hydra:PartialCollectionView"` and subset fields on `hydra:view`. |
+| `assert_hydra_error(status)` | Verifies HTTP status and validates the body against `HydraError` JSON Schema. |
+| `assert_constraint_violation(path)` | Verifies `422`, validates `ConstraintViolation` JSON Schema, and confirms `propertyPath` is present. |
+| `assert_jsonld_content_type()` | Verifies `Content-Type` starts with `application/ld+json`. |
+| `assert_hydra_link_header(docs_path)` | Verifies RFC 8288 `Link: <{docs_path}>; rel="http://www.w3.org/ns/hydra/core#apiDocumentation"`. |
+| `assert_etag()` | Asserts an `ETag` response header exists and returns its string value. |
+| `assert_header(name, value)` / `assert_header_exists(name)` | Checks exact header values or header presence (such as `Cache-Control`, `Vary`, `Deprecation`, or `Sunset`). |
 
-## Database-Free In-Memory Fakes
+All schema and Hydra helpers are also exported as standalone functions in `veyrheim_test` (`assert_json_contains`, `assert_matches_resource_schema`, `assert_matches_collection_schema`, `assert_hydra_collection`, `assert_hydra_view`, `assert_hydra_error`, `assert_constraint_violation`, and `validate_against_json_schema`).
 
-To test contracts, security rules, validation, and caching without a database:
+## Database-free testing with InMemoryStore
 
-- **`InMemoryStore<R>`** implements `ItemProvider`, `CollectionProvider`, and `Processor`
-  (`POST`, `PUT`, `PATCH`, `DELETE`) for any `ApiResource` with `R::Id: Ord`:
-  - `InMemoryStore::with_uuid_v7(|item, id| item.id = id)`
-  - `InMemoryStore::with_sequential_i32(|item, id| item.id = id)`
-  - `InMemoryStore::new(assign_id_fn)`
-  - Pre-populate fixtures with `.seed(vec![...])`, inspect with `.all()`, `.len()`, `.get(&id)`.
-- **`StaticFixtureProvider<R>`** serves an immutable slice for read-only `Get` and `GetCollection`
-  resources.
+Use `InMemoryStore<R>` to test resource contracts, security rules, validation, lifecycle hooks, and caching without setting up SQLite or PostgreSQL.
 
-```rust
-use veyrheim_http::App;
+`InMemoryStore<R>` implements `ItemProvider`, `CollectionProvider`, and `Processor` (`POST`, `PUT`, `PATCH`, and `DELETE`) for any `ApiResource` where `R::Id: Ord`. Register it once on `App` with `.provider(store.clone())`.
+
+Three constructors control how `POST` assigns identifiers:
+
+- `InMemoryStore::with_uuid_v7(|item, id| item.id = id)` assigns a fresh `Uuid::now_v7()`.
+- `InMemoryStore::with_sequential_i32(|item, id| item.id = id)` assigns sequential `i32` IDs starting at `1`.
+- `InMemoryStore::new(|item| ...)` runs a custom ID assignment closure.
+
+Inspect or manage stored items with `.seed(items)`, `.insert(item)`, `.remove(&id)`, `.clear()`, `.all()`, `.len()`, `.is_empty()`, and `.get(&id)`.
+
+```rust title="tests/gadgets_test.rs" lineNumbers
+use serde_json::json;
+use veyrheim::App;
 use veyrheim_test::{InMemoryStore, TestClient};
 
-let store = InMemoryStore::<Gadget>::with_uuid_v7(|g, id| g.id = id);
+let store = InMemoryStore::<Gadget>::with_uuid_v7(|g, id| g.id = id).seed(vec![
+    Gadget {
+        id: Uuid::now_v7(),
+        name: "Compass".to_owned(),
+    },
+]);
+
 let app = App::new()
+    .prefix("/api")
     .provider(store.clone())
     .resource::<Gadget>()
     .build()?;
+
 let client = TestClient::from_app(app);
+
+client
+    .post("/api/gadgets", &json!({ "name": "Astrolabe" }))
+    .await
+    .assert_created()
+    .assert_matches_resource_schema::<Gadget>();
+
+assert_eq!(store.len(), 2);
 ```
+
+## Read-only fixtures with StaticFixtureProvider
+
+For read-only `Get` and `GetCollection` tests, wrap an immutable list of items in `StaticFixtureProvider<R>`.
+
+```rust title="tests/quotes_test.rs" lineNumbers
+use veyrheim::App;
+use veyrheim_test::{StaticFixtureProvider, TestClient};
+
+let fixtures = StaticFixtureProvider::new(vec![
+    FeaturedQuote {
+        id: "fear".to_owned(),
+        text: "I must not fear.".to_owned(),
+        attribution: "Frank Herbert, Dune".to_owned(),
+        curated_by: "editor-alice".to_owned(),
+    },
+]);
+
+let app = App::new()
+    .prefix("/api")
+    .provider(fixtures)
+    .resource::<FeaturedQuote>()
+    .build()?;
+
+let client = TestClient::from_app(app);
+
+client
+    .get("/api/quotes/fear")
+    .await
+    .assert_ok()
+    .assert_matches_resource_schema::<FeaturedQuote>();
+```
+
+## Generating integration tests
+
+Run `veyrheim make:test Book` to scaffold a SeaORM integration test file at `tests/book_http.rs`.
+
+## Next steps
+
+<Cards>
+  <Card title="CLI & code generation" href="/docs/tooling/cli-and-codegen">
+    Scaffold integration tests with make:test and inspect routes without booting a server.
+  </Card>
+  <Card title="Authentication & security" href="/docs/production/security">
+    Test JWT authentication, SecurityVoter rules, and property redaction across caller roles.
+  </Card>
+  <Card title="HTTP caching & invalidation" href="/docs/production/caching">
+    Combine TestClient with InMemoryCachePurger to assert ETag, 304, and purged IRI tags.
+  </Card>
+  <Card title="OpenAPI, JSON Schema & UIs" href="/docs/hypermedia/openapi-and-uis">
+    Inspect the Draft 2020-12 JSON Schemas used by assert_matches_resource_schema.
+  </Card>
+</Cards>

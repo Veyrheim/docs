@@ -1,0 +1,230 @@
+---
+title: HTTP caching and invalidation
+description: Strong SHA-256 ETags, 304 Not Modified, Cache-Control, Vary, Last-Modified helpers, Cache-Tags, and IRI-based Varnish BAN invalidation.
+---
+
+Veyrheim provides RFC 9110 HTTP caching and IRI-based reverse-proxy invalidation through the opt-in `cache` feature (`veyrheim-cache`). Your resource structs stay free of proxy URLs, cache client handles, and transport logic.
+
+## Enabling the cache feature
+
+Add the `cache` feature to `veyrheim` in `Cargo.toml`.
+
+```toml title="Cargo.toml" lineNumbers
+[dependencies]
+veyrheim = { version = "0.1", features = ["cache"] }
+```
+
+With `cache` enabled, `veyrheim::cache` re-exports `VarnishBanPurger`, `InMemoryCachePurger`, `CachePurger`, `InvalidatingProcessorDecorator`, and the RFC 9110 header helpers.
+
+## Declaring cache directives
+
+Declare caching rules at three levels. Operation `cache(...)` overrides resource `#[api(cache(...))]`, and resource directives override `App::default_cache_headers(...)`.
+
+| Directive / field | Type | HTTP header output |
+| --- | --- | --- |
+| `max_age` | `Option<u32>` | `Cache-Control: max-age=<seconds>` |
+| `shared_max_age` | `Option<u32>` | `Cache-Control: s-maxage=<seconds>` |
+| `stale_while_revalidate` | `Option<u32>` | `Cache-Control: stale-while-revalidate=<seconds>` |
+| `stale_if_error` | `Option<u32>` | `Cache-Control: stale-if-error=<seconds>` |
+| `public` | `Option<bool>` | `public` when `true`, `private` when `false` |
+| `vary` | `&[&str]` | `Vary` header list (defaults to `["Accept", "Authorization"]`) |
+| `etag` | `bool` | Strong SHA-256 `ETag` and `If-None-Match` checks (defaults to `true`) |
+
+Here is the resource-level configuration from `examples/bookstore/src/book/mod.rs`.
+
+```rust title="src/book/mod.rs" lineNumbers
+#[derive(ApiResource, Default, Clone, Debug)]
+#[api(
+    short_name = "Book",
+    path = "/api/books",
+    cache(
+        max_age = 30,
+        shared_max_age = 120,
+        stale_while_revalidate = 60,
+        public = true,
+        vary = ["Accept", "Authorization"],
+        etag = true,
+    ),
+    operations(
+        get(provider = BookItemProvider),
+        get_collection(provider = BookCollectionProvider),
+    ),
+)]
+pub struct Book {
+    #[api(read, identifier)]
+    pub id: Uuid,
+    #[api(read, write)]
+    pub title: String,
+    #[api(read, write)]
+    pub author: Iri<Author>,
+}
+```
+
+To apply defaults across every `GET` endpoint in your application, pass a `CacheHeadersConfig` to `App::default_cache_headers`.
+
+```rust title="src/lib.rs" lineNumbers
+use veyrheim::{App, CacheHeadersConfig};
+
+let app = App::new()
+    .prefix("/api")
+    .default_cache_headers(CacheHeadersConfig {
+        max_age: Some(60),
+        shared_max_age: Some(300),
+        stale_while_revalidate: Some(30),
+        stale_if_error: Some(600),
+        public: Some(true),
+        ..CacheHeadersConfig::DEFAULT
+    })
+    .state(db.clone())
+    .resource::<Book>()
+    .build()?;
+```
+
+You can also override caching on a single operation, for example `get(provider = BookItemProvider, cache(max_age = 10, public = false))`.
+
+## Response headers and conditional requests
+
+On every `GET` item, collection, and subresource request that has an active `CacheHeadersConfig`, Veyrheim performs four steps:
+
+1. **Strong SHA-256 `ETag` and `304 Not Modified`.** When `etag` is `true`, Veyrheim hashes the serialized JSON-LD bytes with a pure-Rust, zero-`unsafe` SHA-256 implementation (`"<sha256-hex>"`). If the client's `If-None-Match` header matches (supporting weak `W/` tags, comma-separated lists, and `*`), Veyrheim returns `304 Not Modified` with an empty body and the caching headers intact.
+2. **`Cache-Control` and `Vary`.** Formatted from the active directives in `CacheHeadersConfig`.
+3. **`Cache-Tags`.** Walks the serialized JSON-LD payload (`extract_cache_tags`) and emits a comma-separated list of every canonical collection `@id`, item `@id`, and relation IRI. Metadata routes (`/contexts/*`, `/docs*`, `/schemas/*`), `@context`, `hydra:view`, and `hydra:search` are excluded.
+4. **`Last-Modified` and `If-Modified-Since` helpers.** When custom handlers or middleware track timestamps, use `veyrheim::cache::format_http_date(timestamp)` to format RFC 9110 IMF-fixdate strings and `veyrheim::cache::is_not_modified_since(header, last_modified)` to evaluate conditional requests truncated to whole seconds.
+
+A `GET /api/books` response in the Bookstore example emits these headers.
+
+```http title="GET /api/books response headers" lineNumbers
+HTTP/1.1 200 OK
+Content-Type: application/ld+json; charset=utf-8
+ETag: "8f4b2c..."
+Cache-Control: public, max-age=30, s-maxage=120, stale-while-revalidate=60
+Vary: Accept, Authorization
+Cache-Tags: /api/authors/019501a0-...,/api/books,/api/books/019501a0-...
+Link: </api/docs.jsonld>; rel="http://www.w3.org/ns/hydra/core#apiDocumentation"
+```
+
+## Automatic IRI cache invalidation
+
+Register any `CachePurger` implementation via `App::cache_purger(...)`. During `App::build()`, Veyrheim wraps every `POST`, `PUT`, `PATCH`, and `DELETE` processor with `ErasedInvalidatingDecorator`.
+
+After each successful write or delete, `collect_invalidation_iris` gathers the deduplicated set of affected IRIs. That set includes the resource collection base path, the item IRI, and every referenced relation IRI from both `previous_data` and the updated resource. Veyrheim then calls `purger.purge(&iris)`.
+
+### Purging Varnish or Souin with VarnishBanPurger
+
+`VarnishBanPurger` sends an HTTP `BAN` request to every configured proxy URL carrying a regular expression that matches any invalidated IRI inside `Cache-Tags`.
+
+```rust title="src/lib.rs" lineNumbers
+use veyrheim::cache::VarnishBanPurger;
+use veyrheim::App;
+
+let purger = VarnishBanPurger::new(vec!["http://varnish:80".to_owned()])
+    // Optional: override the default "Veyrheim-Ban-Regex" header name
+    .with_ban_header("Veyrheim-Ban-Regex");
+
+let app = App::new()
+    .prefix("/api")
+    .state(db.clone())
+    .cache_purger(purger)
+    .resource::<Book>()
+    .build()?;
+```
+
+You can also pass a custom `reqwest::Client` (for custom timeouts or TLS settings) with `.with_client(client)`.
+
+When a `PATCH /api/books/{id}` succeeds, `VarnishBanPurger` sends an HTTP `BAN` request with an escaped regex header.
+
+```http title="HTTP BAN request sent by VarnishBanPurger" lineNumbers
+BAN / HTTP/1.1
+Host: varnish:80
+Veyrheim-Ban-Regex: (^|,)(/api/authors/019501a0-...|/api/books|/api/books/019501a0-...)(,|$)
+```
+
+Configure your Varnish VCL to accept `BAN` requests from trusted application hosts and match against `obj.http.Cache-Tags`.
+
+```text title="default.vcl" lineNumbers
+acl purge_senders {
+    "127.0.0.1";
+    "10.0.0.0"/8;
+}
+
+sub vcl_recv {
+    if (req.method == "BAN") {
+        if (!client.ip ~ purge_senders) {
+            return (synth(405, "Method Not Allowed"));
+        }
+        if (req.http.Veyrheim-Ban-Regex) {
+            ban("obj.http.Cache-Tags ~ " + req.http.Veyrheim-Ban-Regex);
+            return (synth(200, "Banned"));
+        }
+        return (synth(400, "Missing Veyrheim-Ban-Regex header"));
+    }
+}
+
+sub vcl_deliver {
+    # Optional: strip internal Cache-Tags before returning to external browsers
+    unset resp.http.Cache-Tags;
+}
+```
+
+By default, a failed proxy purge returns `500 Internal Server Error` (`CacheError::Transport` or `CacheError::ProxyRejected`). If you compose `InvalidatingProcessorDecorator` statically around a processor, call `.fail_open(true)` to log proxy failures with `tracing::warn!` instead of failing the write response.
+
+### Testing with InMemoryCachePurger
+
+Use `InMemoryCachePurger` in tests and single-node apps to record every purged IRI batch without running a proxy.
+
+```rust title="tests/cache_test.rs" lineNumbers
+use serde_json::json;
+use veyrheim::cache::InMemoryCachePurger;
+use veyrheim_test::TestClient;
+
+let purger = InMemoryCachePurger::new();
+let app = bookstore::build_app_with_cache_purger(&db, secret, purger.clone())?;
+let client = TestClient::from_app(app);
+
+let created = client
+    .post("/api/books", &json!({
+        "title": "Dune",
+        "price": "19.99",
+        "published_year": 1965,
+        "author": author_iri,
+    }))
+    .await;
+created.assert_created();
+
+let purged = purger.purged_tags();
+assert!(purged.contains(&"/api/books".to_owned()));
+assert!(purged.contains(&author_iri));
+```
+
+`InMemoryCachePurger` also exposes `.purged_batches()`, `.store(key, tags, bytes)`, `.get(key)`, and `.clear()`.
+
+### Manual purges from the CLI
+
+Trigger ad-hoc IRI purges with `veyrheim cache:purge`. Without `--url`, the CLI invokes your compiled binary's `BuiltApp::handle_cli_hook()` to purge through the app's configured `CachePurger`. Pass `--url` to send a direct HTTP `BAN` request to Varnish or Souin.
+
+```bash title="Purge cached IRIs from the CLI" lineNumbers
+# Purge through the application's configured CachePurger
+veyrheim cache:purge /api/books /api/books/019501a0-0000-7000-8000-000000000001
+
+# Send a direct HTTP BAN request to a reverse proxy
+veyrheim cache:purge /api/books \
+  --url http://127.0.0.1:6081 \
+  --ban-header Veyrheim-Ban-Regex
+```
+
+## Next steps
+
+<Cards>
+  <Card title="Lifecycle hooks, decorators & auto-discovery" href="/docs/production/extensibility">
+    Learn how processor decoration wraps write pipelines at App::build().
+  </Card>
+  <Card title="Testing with veyrheim-test" href="/docs/tooling/testing">
+    Assert ETag, Cache-Control, Vary, and 304 Not Modified responses in-process.
+  </Card>
+  <Card title="CLI & code generation" href="/docs/tooling/cli-and-codegen">
+    Inspect cache headers with debug:resource and purge IRIs with cache:purge.
+  </Card>
+  <Card title="Architecture Decision Records" href="/docs/architecture/adrs">
+    Read ADR 0006 for the caching and invalidation design rationale.
+  </Card>
+</Cards>

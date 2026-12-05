@@ -1,0 +1,226 @@
+---
+title: Lifecycle hooks and decorators
+description: Observe or short-circuit requests with LifecycleHook, wrap providers and processors with App decorators, and opt into compile-time resource auto-discovery.
+---
+
+Veyrheim lets you add cross-cutting behavior across your API without modifying `#[derive(ApiResource)]` structs. Use `LifecycleHook` for pipeline auditing or request guards, startup decorators to wrap resolved providers and processors, and opt-in auto-discovery to register linked resources automatically.
+
+## Pipeline lifecycle hooks
+
+Implement `LifecycleHook` to observe or short-circuit every HTTP resource pipeline. Register hooks on `App` with `.hook(...)`. Veyrheim runs registered hooks in registration order and skips the hook loop completely when no hooks are registered.
+
+`LifecycleHook::on_event` receives a `HookEvent<'_>` with five fields: `stage`, `resource`, `operation`, `user`, and `payload`.
+
+| `HookStage` | When it runs |
+| --- | --- |
+| `HookStage::PreRead` | Before invoking the item or collection provider (or before deserialization on `POST`). |
+| `HookStage::PostRead` | After the item or collection provider returns data. |
+| `HookStage::PreDeserialize` | Before deserializing incoming JSON-LD or Merge Patch request bytes. |
+| `HookStage::PreValidate` | After deserialization and before validation runs. |
+| `HookStage::PreProcess` | After validation and before invoking the `Processor`. |
+| `HookStage::PostProcess` | After the `Processor` succeeds and before serializing the HTTP response. |
+
+Here is the `TracingLifecycleHook` used in the Bookstore example (`examples/bookstore/src/auth/mod.rs`).
+
+```rust title="src/auth/mod.rs" lineNumbers
+use std::future::Future;
+
+use veyrheim::{ApiError, HookEvent, LifecycleHook, Principal};
+
+#[derive(Debug, Default, Clone, Copy)]
+pub struct TracingLifecycleHook;
+
+impl LifecycleHook for TracingLifecycleHook {
+    fn on_event(&self, event: &HookEvent<'_>) -> impl Future<Output = Result<(), ApiError>> + Send {
+        tracing::debug!(
+            stage = ?event.stage,
+            resource = event.resource.short_name,
+            operation = event.operation.name,
+            user = event.user.map(Principal::subject),
+            "veyrheim lifecycle stage"
+        );
+        std::future::ready(Ok(()))
+    }
+}
+```
+
+Returning `Err(ApiError)` from `on_event` stops the pipeline immediately and emits a JSON-LD `hydra:Error` response. You can use this to block writes during maintenance or enforce tenant policies across every resource.
+
+```rust title="src/hooks/read_only.rs" lineNumbers
+use std::future::Future;
+use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
+
+use veyrheim::{ApiError, HookEvent, HookStage, LifecycleHook, StatusCode};
+
+#[derive(Clone)]
+pub struct ReadOnlyModeHook {
+    enabled: Arc<AtomicBool>,
+}
+
+impl LifecycleHook for ReadOnlyModeHook {
+    fn on_event(&self, event: &HookEvent<'_>) -> impl Future<Output = Result<(), ApiError>> + Send {
+        let result = if event.stage == HookStage::PreProcess
+            && self.enabled.load(Ordering::Relaxed)
+        {
+            Err(ApiError::custom(
+                StatusCode::from_u16(503),
+                "Service Unavailable",
+                "API is temporarily in read-only maintenance mode.",
+            ))
+        } else {
+            Ok(())
+        };
+        std::future::ready(result)
+    }
+}
+```
+
+Register one or more hooks on `App`.
+
+```rust title="src/lib.rs" lineNumbers
+use veyrheim::App;
+
+let app = App::new()
+    .prefix("/api")
+    .hook(TracingLifecycleHook)
+    .hook(read_only_hook)
+    .state(db.clone())
+    .resource::<Book>()
+    .build()?;
+```
+
+## Decorating providers and processors
+
+Decorators wrap the resolved `ItemProvider`, `CollectionProvider`, or `Processor` handles for a resource `R` during `App::build()`, without changing the resource definition.
+
+`App` exposes three decorator methods:
+
+- `App::decorate_item_provider::<R, _>(|inner| ...)` wraps every resolved `Arc<dyn ErasedItemProvider<R, R::UriVariables>>`.
+- `App::decorate_collection_provider::<R, _>(|inner| ...)` wraps every resolved `Arc<dyn ErasedCollectionProvider<R, ()>>`.
+- `App::decorate_processor::<R, _>(|inner| ...)` wraps every resolved `Arc<dyn ErasedProcessor<R, R, R, R::UriVariables>>`.
+
+Multiple decorators for the same resource apply in registration order. The example below counts item reads and writes for `Document`.
+
+```rust title="src/metrics.rs" lineNumbers
+use std::sync::{Arc, Mutex};
+
+use veyrheim::core::{BoxFuture, ErasedItemProvider, ErasedProcessor};
+use veyrheim::{ApiError, ApiResource, ItemContext, ProcessContext};
+
+use crate::document::Document;
+
+pub struct CountingItemDecorator {
+    pub inner: Arc<dyn ErasedItemProvider<Document, <Document as ApiResource>::UriVariables>>,
+    pub reads: Arc<Mutex<usize>>,
+}
+
+impl ErasedItemProvider<Document, <Document as ApiResource>::UriVariables>
+    for CountingItemDecorator
+{
+    fn provide_erased<'a>(
+        &'a self,
+        ctx: &'a ItemContext<Document>,
+    ) -> BoxFuture<'a, Result<Option<Document>, ApiError>> {
+        *self.reads.lock().expect("lock") += 1;
+        self.inner.provide_erased(ctx)
+    }
+}
+
+pub struct CountingProcDecorator {
+    pub inner: Arc<
+        dyn ErasedProcessor<Document, Document, Document, <Document as ApiResource>::UriVariables>,
+    >,
+    pub writes: Arc<Mutex<usize>>,
+}
+
+impl ErasedProcessor<Document, Document, Document, <Document as ApiResource>::UriVariables>
+    for CountingProcDecorator
+{
+    fn process_erased<'a>(
+        &'a self,
+        data: Document,
+        ctx: &'a ProcessContext<Document>,
+    ) -> BoxFuture<'a, Result<Option<Document>, ApiError>> {
+        *self.writes.lock().expect("lock") += 1;
+        self.inner.process_erased(data, ctx)
+    }
+}
+```
+
+Attach the decorators on `App` before calling `.build()`.
+
+```rust title="src/lib.rs" lineNumbers
+use std::sync::{Arc, Mutex};
+use veyrheim::App;
+
+let reads = Arc::new(Mutex::new(0usize));
+let writes = Arc::new(Mutex::new(0usize));
+
+let reads_clone = Arc::clone(&reads);
+let writes_clone = Arc::clone(&writes);
+
+let app = App::new()
+    .prefix("/api")
+    .provider(store)
+    .decorate_item_provider::<Document, _>(move |inner| {
+        Arc::new(CountingItemDecorator {
+            inner,
+            reads: Arc::clone(&reads_clone),
+        })
+    })
+    .decorate_processor::<Document, _>(move |inner| {
+        Arc::new(CountingProcDecorator {
+            inner,
+            writes: Arc::clone(&writes_clone),
+        })
+    })
+    .resource::<Document>()
+    .build()?;
+```
+
+If you prefer static composition without dynamic dispatch, wrap a concrete provider or processor struct directly and register the wrapper via `.provider(...)` or `.processor(...)`. Veyrheim's own `App::cache_purger(...)` uses erased processor decoration (`ErasedInvalidatingDecorator`) to purge affected IRIs after writes.
+
+## Opt-in resource auto-discovery
+
+Explicit `.resource::<R>()` calls are the default so every mounted resource stays visible in `src/lib.rs`. If your application has many resources and you want automatic registration, enable the `auto-discovery` feature on `veyrheim`.
+
+```toml title="Cargo.toml" lineNumbers
+[dependencies]
+veyrheim = { version = "0.1", features = ["auto-discovery"] }
+```
+
+When `auto-discovery` is active, `#[derive(ApiResource)]` registers each linked resource via `inventory`. Call `App::discover_resources()` to mount every discovered resource in deterministic `short_name` order.
+
+```rust title="src/lib.rs" lineNumbers
+use veyrheim::App;
+
+let app = App::new()
+    .prefix("/api")
+    .state(db.clone())
+    .discover_resources()
+    .build()?;
+```
+
+`App::resource::<R>()` deduplicates by Rust type name, so mixing explicit `.resource::<R>()` calls with `.discover_resources()` never creates duplicate routes.
+
+<Callout title="Custom operations, enum resources, and async queues">
+To declare custom routes with typed `input` and `output` DTOs, zero-config unit-variant enum resources, or `202 Accepted` queue dispatch with `messenger` and `AsyncDispatchProcessor`, see the [Operations](/docs/core/operations) guide.
+</Callout>
+
+## Next steps
+
+<Cards>
+  <Card title="Authentication & security" href="/docs/production/security">
+    Combine lifecycle hooks with JWT authentication, compile-time expressions, and voters.
+  </Card>
+  <Card title="HTTP caching & invalidation" href="/docs/production/caching">
+    Configure SHA-256 ETags, Cache-Tags, and automatic IRI cache purging on writes.
+  </Card>
+  <Card title="Operations" href="/docs/core/operations">
+    Declare custom DTO operations, read-only enum resources, and messenger async queues.
+  </Card>
+  <Card title="Providers & processors" href="/docs/core/providers-and-processors">
+    Review startup dependency injection and explicit provider and processor traits.
+  </Card>
+</Cards>

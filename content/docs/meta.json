@@ -3,12 +3,20 @@
   "pages": [
     "---Getting Started---",
     "index",
+    "installation",
     "quickstart",
-    "---Core Guides---",
-    "guides",
+    "project-structure",
+    "---Core Concepts---",
+    "...core",
+    "---Data & Querying---",
+    "...data",
+    "---Hypermedia & Specs---",
+    "...hypermedia",
+    "---Security & Production---",
+    "...production",
     "---Tooling & Performance---",
-    "tooling",
+    "...tooling",
     "---Architecture---",
-    "architecture"
+    "...architecture"
   ]
 }

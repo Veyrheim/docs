@@ -1,0 +1,276 @@
+---
+title: Providers and processors
+description: "Implement ItemProvider, CollectionProvider, and Processor with #[provider], #[processor], startup state injection, and non-SQL backends."
+---
+
+Veyrheim owns HTTP negotiation, path parsing, query filtering, validation, security checks, and JSON-LD serialization. Your state providers and state processors own everything behind the contract boundary: database queries, upstream HTTP calls, caching stores, and mapping between storage models and API resources.
+
+## The three state traits
+
+Every operation delegates to one of three traits in `veyrheim`:
+
+```rust title="veyrheim-core/src/state.rs" lineNumbers
+pub trait ItemProvider<R: ApiResource, V: UriVariables = <R as ApiResource>::UriVariables>:
+    Send + Sync + 'static
+{
+    fn provide(
+        &self,
+        ctx: &ItemContext<R, V>,
+    ) -> impl Future<Output = Result<Option<R>, ApiError>> + Send;
+}
+
+pub trait CollectionProvider<R: ApiResource, V: UriVariables = ()>: Send + Sync + 'static {
+    fn provide(
+        &self,
+        ctx: &CollectionContext<R, V>,
+    ) -> impl Future<Output = Result<Page<R>, ApiError>> + Send;
+}
+
+pub trait Processor<
+    R: ApiResource,
+    Input: Send + 'static = R,
+    Output: Send + 'static = R,
+    V: UriVariables = <R as ApiResource>::UriVariables,
+>: Send + Sync + 'static
+{
+    fn process(
+        &self,
+        data: Input,
+        ctx: &ProcessContext<R, V>,
+    ) -> impl Future<Output = Result<Option<Output>, ApiError>> + Send;
+}
+```
+
+With Rust 1.94, you implement these methods using plain `async fn provide(...)` and `async fn process(...)` without `#[async_trait]`. The compiler checks `Send` bounds directly at the implementation site.
+
+Each trait return value maps directly to HTTP behavior:
+
+- **`ItemProvider::provide`** returns `Ok(Some(resource))` when found or `Ok(None)` to emit `404 Not Found`.
+- **`CollectionProvider::provide`** returns `Ok(Page<R>)`, which Veyrheim serializes as a `hydra:Collection`.
+- **`Processor::process`** returns `Ok(Some(output))` to serialize the response with the operation's success status (`201 Created` on `POST`, `200 OK` on `PUT` and `PATCH`), or `Ok(None)` to emit `204 No Content` (or `202 Accepted` when `messenger` is enabled).
+
+## Typed operation contexts
+
+Context arguments carry strongly typed inputs for the active resource instead of untyped key-value maps:
+
+| Context type | Available methods |
+| --- | --- |
+| `ItemContext<R, V>` | `id()` (when `V = SingleId<Id>`), `uri_variables()`, `operation()`, `user()`. |
+| `CollectionContext<R, V>` | `uri_variables()`, `filters()`, `order()`, `pagination()`, `operation()`, `user()`. |
+| `ProcessContext<R, V>` | `id()` (`Option<&Id>`), `uri_variables()` (`Option<&V>`), `previous_data()` (`Option<&R>`), `operation()`, `user()`. |
+
+On `ProcessContext`, `previous_data()` is `None` for `POST` and `Some(&loaded)` for `PUT`, `PATCH`, and `DELETE`, where `loaded` is the resource returned by the operation's `ItemProvider` before request mutations ran. `ctx.user()` returns `Option<&Principal>` populated by your configured `Authenticator`.
+
+## Writing handlers with `#[provider]` and `#[processor]`
+
+Use `#[veyrheim::provider(...)]` and `#[veyrheim::processor(...)]` on trait `impl` blocks to eliminate struct definitions, constructors, and per-handler `App` registration calls.
+
+```rust title="src/book/provider/item.rs" lineNumbers
+use sea_orm::{DatabaseConnection, EntityTrait};
+use veyrheim::orm::OrmResultExt;
+use veyrheim::{ApiError, ItemContext, ItemProvider, provider};
+
+use crate::book::mapper::to_book;
+use crate::book::{Book, entity};
+
+#[provider(db: DatabaseConnection)]
+impl ItemProvider<Book> for BookItemProvider {
+    async fn provide(&self, ctx: &ItemContext<Book>) -> Result<Option<Book>, ApiError> {
+        let model = entity::Entity::find_by_id(*ctx.id())
+            .one(&self.db)
+            .await
+            .into_api_error()?;
+        Ok(model.map(to_book))
+    }
+}
+```
+
+```rust title="src/book/processor/update.rs" lineNumbers
+use sea_orm::ActiveValue::Set;
+use sea_orm::{ActiveModelTrait, DatabaseConnection};
+use veyrheim::orm::{OrmResultExt, ensure_iri_exists};
+use veyrheim::{ApiError, ProcessContext, Processor, processor};
+
+use crate::author;
+use crate::book::mapper::to_book;
+use crate::book::{Book, entity};
+
+#[processor(db: DatabaseConnection)]
+impl Processor<Book> for UpdateBookProcessor {
+    async fn process(
+        &self,
+        book: Book,
+        ctx: &ProcessContext<Book>,
+    ) -> Result<Option<Book>, ApiError> {
+        ensure_iri_exists::<author::entity::Entity, _, _>(&book.author, &self.db, "author").await?;
+
+        let (id, published_at) = ctx
+            .previous_data()
+            .map_or((book.id, book.published_at), |prev| {
+                (prev.id, prev.published_at)
+            });
+
+        let updated = entity::ActiveModel {
+            id: Set(id),
+            title: Set(book.title),
+            price: Set(book.price),
+            summary: Set(book.summary),
+            published_year: Set(book.published_year),
+            author_id: Set(*book.author.id()),
+            published_at: Set(published_at),
+        }
+        .update(&self.db)
+        .await
+        .into_api_error()?;
+
+        Ok(Some(to_book(updated)))
+    }
+}
+```
+
+```rust title="src/book/processor/delete.rs" lineNumbers
+use sea_orm::{DatabaseConnection, EntityTrait};
+use veyrheim::orm::OrmResultExt;
+use veyrheim::{ApiError, ProcessContext, Processor, processor};
+
+use crate::book::{Book, entity};
+
+#[processor(db: DatabaseConnection)]
+impl Processor<Book> for DeleteBookProcessor {
+    async fn process(
+        &self,
+        book: Book,
+        _ctx: &ProcessContext<Book>,
+    ) -> Result<Option<Book>, ApiError> {
+        entity::Entity::delete_by_id(book.id)
+            .exec(&self.db)
+            .await
+            .into_api_error()?;
+        Ok(None)
+    }
+}
+```
+
+Each attribute macro generates three things:
+
+1. A concrete struct (`pub struct BookItemProvider { db: DatabaseConnection }`), defaulting to `pub`. Pass a visibility prefix such as `#[provider(pub(crate), db: DatabaseConnection)]` to restrict it.
+2. A `const fn new(...) -> Self` constructor for manual instantiation and unit tests.
+3. A `from_registry(&StateRegistry)` method that resolves each listed field once during `App::build()`.
+
+When a handler needs no dependencies, write `#[provider]` or `#[processor]` with no arguments. The macro emits a unit struct (`#[derive(Default, Clone, Copy, Debug)]`) that resolves automatically with zero `App::state(...)` calls.
+
+## Startup state injection and manual registration
+
+Register shared dependencies once on `App::state(...)`. Every injected state type must implement `Clone + Send + Sync + 'static` (for example `sea_orm::DatabaseConnection`, `reqwest::Client`, or `Arc<MyConfig>`):
+
+```rust title="src/lib.rs" lineNumbers
+let built = App::new()
+    .prefix("/api")
+    .state(db.clone())
+    .state(http_client.clone())
+    .resource::<Book>()
+    .build()?;
+```
+
+You can also declare structs manually and pass concrete instances to `.provider(...)` or `.processor(...)`:
+
+```rust title="src/lib.rs" lineNumbers
+pub struct CustomBookItemProvider {
+    db: DatabaseConnection,
+    include_archived: bool,
+}
+
+impl ItemProvider<Book> for CustomBookItemProvider {
+    async fn provide(&self, ctx: &ItemContext<Book>) -> Result<Option<Book>, ApiError> {
+        // Custom lookup logic using self.db and self.include_archived
+        todo!()
+    }
+}
+
+let built = App::new()
+    .provider(CustomBookItemProvider { db, include_archived: false })
+    .resource::<Book>()
+    .build()?;
+```
+
+Manual registration takes precedence over `#[provider(...)]` and `#[processor(...)]` injection whenever both exist. This lets tests replace a production database handler with an in-memory fake via `.provider(...)` without changing the resource definition. Because instances are keyed by `TypeId`, a single struct implementing both `ItemProvider<Book>` and `CollectionProvider<Book>` only needs one `.provider(...)` call.
+
+<Callout title="Zero map lookups on the hot path" type="info">
+`App::build()` resolves every provider and processor once, checks for any missing state or handler bindings, and freezes the resolved `Arc` handles directly into Axum route handlers. HTTP requests never look up types in a runtime container.
+</Callout>
+
+## Mapping ORM errors and models
+
+Keep row-to-resource conversion functions in `src/<resource>/mapper/mod.rs` and convert `sea_orm::DbErr` values with `veyrheim::orm::OrmResultExt` (`.into_api_error()`):
+
+| `sea_orm::DbErr` variant | HTTP status in `ApiError` |
+| --- | --- |
+| `DbErr::RecordNotFound` or `DbErr::RecordNotUpdated` | `404 Not Found` |
+| `DbErr::RecordNotInserted` | `409 Conflict` |
+| `DbErr::AccessDenied` | `403 Forbidden` |
+| `DbErr::Type` or `DbErr::Json` | `400 Bad Request` |
+| All other `DbErr` variants | `500 Internal Server Error` |
+
+You can also return domain-specific `ApiError` values directly from any provider or processor, such as `ApiError::conflict("ISBN already exists.")` or `ApiError::custom(StatusCode::CONFLICT, "Duplicate ISBN", "...")`.
+
+## Non-SQL providers
+
+Because `veyrheim-core` has no database dependency, providers work with static catalogs, in-memory stores, Redis, files, or upstream HTTP services. Here is the non-SQL `FeaturedQuote` resource from `examples/bookstore/`:
+
+```rust title="src/quote/provider/mod.rs" lineNumbers
+use std::future::Future;
+
+use veyrheim::{
+    ApiError, CollectionContext, CollectionProvider, ItemContext, ItemProvider, Page, provider,
+};
+
+use crate::quote::FeaturedQuote;
+
+#[provider]
+impl ItemProvider<FeaturedQuote> for FeaturedQuoteItemProvider {
+    fn provide(
+        &self,
+        ctx: &ItemContext<FeaturedQuote>,
+    ) -> impl Future<Output = Result<Option<FeaturedQuote>, ApiError>> + Send {
+        let found = sample_quotes().into_iter().find(|q| &q.id == ctx.id());
+        std::future::ready(Ok(found))
+    }
+}
+
+#[provider]
+impl CollectionProvider<FeaturedQuote> for FeaturedQuoteCollectionProvider {
+    fn provide(
+        &self,
+        ctx: &CollectionContext<FeaturedQuote>,
+    ) -> impl Future<Output = Result<Page<FeaturedQuote>, ApiError>> + Send {
+        let all = sample_quotes();
+        let total = all.len() as u64;
+        let offset = usize::try_from(ctx.pagination().offset()).unwrap_or(usize::MAX);
+        let limit = usize::try_from(ctx.pagination().items_per_page()).unwrap_or(0);
+        let items = all.into_iter().skip(offset).take(limit).collect();
+        std::future::ready(Ok(Page::numbered(
+            items,
+            ctx.pagination().page(),
+            ctx.pagination().items_per_page(),
+            total,
+        )))
+    }
+}
+```
+
+## Next steps
+
+<Cards>
+  <Card title="Operations" href="/docs/core/operations">
+    Combine providers and processors into CRUD endpoints, custom DTO actions, and async queues.
+  </Card>
+  <Card title="Filters and sorting" href="/docs/data/filters-and-sorting">
+    Apply typed query filters and ordering inside CollectionProvider with compile-time coverage.
+  </Card>
+  <Card title="Extensibility" href="/docs/production/extensibility">
+    Wrap providers and processors with lifecycle hooks and App::decorate_* decorators.
+  </Card>
+  <Card title="Testing" href="/docs/tooling/testing">
+    Swap providers with InMemoryStore or StaticFixtureProvider fakes in integration tests.
+  </Card>
+</Cards>

@@ -24,3 +24,7 @@ yarn-error.log*
 .env*.local
 .vercel
 next-env.d.ts
+
+# keep docs data section tracked even when global gitignore ignores data/
+!content/docs/data/
+!content/docs/data/**

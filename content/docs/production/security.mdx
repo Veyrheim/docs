@@ -1,0 +1,282 @@
+---
+title: Authentication and security
+description: Pluggable authenticators, compile-time security expressions, authorization voters, post-denormalize guards, and property redaction.
+---
+
+Veyrheim separates authentication (`Authenticator`) from authorization (`SecurityExpr`, `SecurityVoter`, and typed Rust guards). The `#[derive(ApiResource)]` macro parses declarative security expressions at compile time, so typos or invalid syntax fail in `rustc` before your server starts.
+
+## Pluggable authentication
+
+Implement the `Authenticator` trait to extract an optional `Principal` from incoming request headers through `AuthRequest`. `AuthRequest` exposes `request.bearer_token()`, `request.authorization()`, and `request.header(name)` without tying your code to an HTTP server crate.
+
+`Authenticator::authenticate` has three return outcomes:
+
+- `Ok(None)` lets the request continue anonymously. Operations that require authentication return `401 Unauthorized`.
+- `Ok(Some(principal))` attaches `Principal` (subject and roles) to `ItemContext`, `CollectionContext`, `ProcessContext`, `HookEvent`, and security checks.
+- `Err(api_error)` aborts the request immediately with a JSON-LD `hydra:Error` response, such as `401 Unauthorized` on an expired or malformed JWT.
+
+Here is the HS256 JWT authenticator from the Bookstore example (`examples/bookstore/src/auth/mod.rs`).
+
+```rust title="src/auth/mod.rs" lineNumbers
+use std::future::Future;
+
+use chrono::{Duration, Utc};
+use jsonwebtoken::{Algorithm, DecodingKey, EncodingKey, Header, Validation, decode, encode};
+use serde::{Deserialize, Serialize};
+use veyrheim::{ApiError, AuthRequest, Authenticator, Principal};
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct BookstoreClaims {
+    pub sub: String,
+    pub roles: Vec<String>,
+    pub exp: usize,
+}
+
+pub fn issue_token(
+    secret: &str,
+    subject: impl Into<String>,
+    roles: Vec<String>,
+) -> Result<String, jsonwebtoken::errors::Error> {
+    let exp = usize::try_from((Utc::now() + Duration::hours(1)).timestamp()).unwrap_or(usize::MAX);
+    let claims = BookstoreClaims {
+        sub: subject.into(),
+        roles,
+        exp,
+    };
+    let key = EncodingKey::from_secret(secret.as_bytes())?;
+    encode(&Header::default(), &claims, &key)
+}
+
+#[derive(Clone)]
+pub struct JwtAuthenticator {
+    secret: String,
+}
+
+impl JwtAuthenticator {
+    pub fn new(secret: impl Into<String>) -> Self {
+        Self {
+            secret: secret.into(),
+        }
+    }
+}
+
+impl Authenticator for JwtAuthenticator {
+    fn authenticate(
+        &self,
+        request: &AuthRequest,
+    ) -> impl Future<Output = Result<Option<Principal>, ApiError>> + Send {
+        let result = match request.bearer_token() {
+            None => Ok(None),
+            Some(token) => match DecodingKey::from_secret(self.secret.as_bytes()) {
+                Ok(key) => {
+                    let validation = Validation::new(Algorithm::HS256);
+                    match decode::<BookstoreClaims>(token, &key, &validation) {
+                        Ok(data) => Ok(Some(Principal::new(data.claims.sub, data.claims.roles))),
+                        Err(err) => Err(ApiError::unauthorized(format!("Invalid JWT: {err}"))),
+                    }
+                }
+                Err(err) => Err(ApiError::internal(format!(
+                    "JWT key configuration error: {err}"
+                ))),
+            },
+        };
+        std::future::ready(result)
+    }
+}
+```
+
+Register your authenticator and any custom voters on `App`.
+
+```rust title="src/lib.rs" lineNumbers
+use veyrheim::App;
+
+let app = App::new()
+    .prefix("/api")
+    .authenticator(JwtAuthenticator::new(secret))
+    .voter(DocOwnerVoter)
+    .state(db.clone())
+    .resource::<Document>()
+    .build()?;
+```
+
+## Compile-time security expressions
+
+Declare `security = "..."` on a resource, an operation, or an individual field. `veyrheim-macros` compiles every expression into a static `SecurityExpr` tree with zero runtime string parsing.
+
+| Expression syntax | Meaning |
+| --- | --- |
+| `is_authenticated()` | Passes when the request has an authenticated `Principal`. |
+| `is_granted('ROLE_ADMIN')` | Checks registered voters for `'ROLE_ADMIN'`, then falls back to `principal.has_role("ROLE_ADMIN")`. |
+| `is_granted('DOC_EDIT', object)` | Passes the loaded or updated resource as `subject` to matching `SecurityVoter` implementations. |
+| `is_granted('DOC_EDIT', previous_object)` | Evaluates the voter with access to `previous_data` during write operations. |
+| `and`, `&&`, `or`, `\|\|`, `not`, `!`, `(...)` | Boolean composition with standard precedence (`not`, then `and`, then `or`). |
+| `true`, `false` | Constant allow or deny rules. |
+
+Both single and double quotes work for attribute strings inside `is_granted(...)`. An operation's `security` rule overrides a resource-level `security` rule when both are present.
+
+```rust title="src/document/mod.rs" lineNumbers
+use veyrheim::ApiResource;
+
+#[derive(ApiResource, Default, Clone, Debug)]
+#[api(
+    short_name = "Document",
+    path = "/api/documents",
+    provider = DocStore,
+    processor = DocStore,
+    operations(
+        get,
+        get_collection,
+        post(security = "is_authenticated()"),
+        put(
+            security = "is_granted('ROLE_ADMIN') or is_granted('DOC_EDIT', object)",
+            security_post_denormalize_fn = prevent_owner_change,
+            security_message = "You may not edit or reassign this document.",
+        ),
+        delete(security = "is_granted('ROLE_ADMIN')"),
+    ),
+)]
+pub struct Document {
+    #[api(read, identifier)]
+    pub id: i32,
+    #[api(read, write)]
+    pub title: String,
+    #[api(read, write)]
+    pub owner_id: String,
+    #[api(read, write, security = "is_granted('ROLE_ADMIN')")]
+    pub internal_note: String,
+}
+```
+
+## Custom authorization voters
+
+Implement `SecurityVoter` for domain-specific ownership or permission logic invoked by `is_granted('ATTR')` or `is_granted('ATTR', object)`.
+
+`SecurityEvaluator` runs every registered voter whose `supports(attribute, resource_type)` method returns `true`:
+
+- `Vote::Denied` rejects access immediately, even if another voter returned `Vote::Granted`.
+- `Vote::Granted` approves access unless another voter returns `Vote::Denied`.
+- `Vote::Abstain` defers to the remaining voters, and falls back to `principal.has_role(attribute)` if no voter grants or denies.
+
+```rust title="src/document/voter.rs" lineNumbers
+use std::any::Any;
+use std::future::Future;
+
+use veyrheim::{Principal, SecurityVoter, Vote};
+
+use crate::document::Document;
+
+pub struct DocOwnerVoter;
+
+impl SecurityVoter for DocOwnerVoter {
+    fn supports(&self, attribute: &str, resource_type: &'static str) -> bool {
+        attribute == "DOC_EDIT" && resource_type == "Document"
+    }
+
+    fn vote(
+        &self,
+        _attribute: &str,
+        subject: Option<&(dyn Any + Send + Sync)>,
+        _previous_data: Option<&(dyn Any + Send + Sync)>,
+        user: Option<&Principal>,
+    ) -> impl Future<Output = Vote> + Send {
+        let decision = match (subject.and_then(|s| s.downcast_ref::<Document>()), user) {
+            (Some(doc), Some(u)) if doc.owner_id == u.subject() => Vote::Granted,
+            _ => Vote::Denied,
+        };
+        std::future::ready(decision)
+    }
+}
+```
+
+Register the voter on `App` with `.voter(DocOwnerVoter)`. Because `SecurityVoter::vote` returns a `Future`, you can also write `async fn vote(...)` when a voter queries a database or policy cache.
+
+## Typed guards and post-denormalize checks
+
+For field-level checks against the concrete resource type `R` without downcasting `dyn Any`, pass a plain Rust function to `security_fn` or `security_post_denormalize_fn`. `rustc` verifies the signature `fn(&SecurityCheckContext<'_, R>) -> bool` at compile time.
+
+Write operations (`POST`, `PUT`, `PATCH`) enforce security at two points in the pipeline:
+
+1. **Before deserialization (`security` and `security_fn`).** On `PUT` and `PATCH`, Veyrheim loads the existing item first, so `ctx.object` and `ctx.previous_data` both contain the stored resource. On `POST`, `ctx.object` is `None`.
+2. **After deserialization (`security_post_denormalize` and `security_post_denormalize_fn`).** Runs after applying the incoming JSON-LD or Merge Patch payload and before validation. `ctx.object` holds the updated resource and `ctx.previous_data` holds the original stored resource.
+
+This post-denormalize guard prevents non-admin callers from reassigning `owner_id` during a `PUT` update.
+
+```rust title="src/document/guards.rs" lineNumbers
+use veyrheim::SecurityCheckContext;
+
+use crate::document::Document;
+
+pub fn prevent_owner_change(ctx: &SecurityCheckContext<'_, Document>) -> bool {
+    if ctx.user.is_some_and(|u| u.has_role("ROLE_ADMIN")) {
+        return true;
+    }
+    match (ctx.object, ctx.previous_data) {
+        (Some(new_doc), Some(prev_doc)) => new_doc.owner_id == prev_doc.owner_id,
+        _ => true,
+    }
+}
+```
+
+Add `security_message = "..."` to an operation to set a custom `detail` message in the JSON-LD error response when `security`, `security_fn`, `security_post_denormalize`, or `security_post_denormalize_fn` denies access.
+
+## Property-level redaction
+
+Attach `security = "..."` to any readable field to hide it from unauthorized callers. Veyrheim evaluates property rules before serialization and strips disallowed keys from both item and collection JSON-LD responses.
+
+In the Bookstore example (`examples/bookstore/src/quote/mod.rs`), `curated_by` is visible only to administrators.
+
+```rust title="src/quote/mod.rs" lineNumbers
+use veyrheim::ApiResource;
+
+#[derive(ApiResource, Default, Clone, Debug)]
+#[api(
+    short_name = "FeaturedQuote",
+    path = "/api/quotes",
+    types = ["https://schema.org/Quotation"],
+    operations(
+        get(provider = FeaturedQuoteItemProvider),
+        get_collection(provider = FeaturedQuoteCollectionProvider),
+    ),
+)]
+pub struct FeaturedQuote {
+    #[api(read, identifier)]
+    pub id: String,
+    #[api(read, iri = "https://schema.org/text")]
+    pub text: String,
+    #[api(read)]
+    pub attribution: String,
+    #[api(read, security = "is_granted('ROLE_ADMIN')")]
+    pub curated_by: String,
+}
+```
+
+An anonymous or `ROLE_USER` request to `GET /api/quotes/fear` omits `curated_by`. A request with a `ROLE_ADMIN` bearer token receives `"curated_by": "editor-alice"`.
+
+## HTTP status codes for access failures
+
+Veyrheim follows RFC 9110 status semantics for security failures and emits a JSON-LD `hydra:Error` body in every case:
+
+| Failure condition | HTTP status | Default `detail` |
+| --- | --- | --- |
+| Request has no `Principal` (`user` is `None`) and fails a rule or guard | `401 Unauthorized` | `"Full authentication is required to access this resource."` (or `security_message`) |
+| Request has a `Principal` (`user` is `Some(_)`) and fails a rule or guard | `403 Forbidden` | `"Access Denied."` (or `security_message`) |
+| `Authenticator::authenticate` returns `Err(ApiError)` (for example, expired JWT) | Status from the returned `ApiError` (usually `401`) | Detail string from the returned `ApiError` |
+
+Run `veyrheim debug:security` to inspect the active `Authenticator`, registered `SecurityVoter` types, and every resource, operation, `security_post_denormalize`, and property rule across your application.
+
+## Next steps
+
+<Cards>
+  <Card title="Lifecycle hooks, decorators & auto-discovery" href="/docs/production/extensibility">
+    Add cross-cutting pipeline hooks, wrap providers and processors, or opt into auto-discovery.
+  </Card>
+  <Card title="Operations" href="/docs/core/operations">
+    Protect custom typed DTO operations and configure operation-level security messages.
+  </Card>
+  <Card title="Testing with veyrheim-test" href="/docs/tooling/testing">
+    Test 401, 403, and property redaction behavior in-process with TestClient::with_bearer_token.
+  </Card>
+  <Card title="CLI & code generation" href="/docs/tooling/cli-and-codegen">
+    Scaffold authenticators and voters with make:authenticator and make:voter, or audit rules with debug:security.
+  </Card>
+</Cards>

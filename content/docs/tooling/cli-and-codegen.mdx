@@ -1,5 +1,5 @@
 ---
-title: CLI Console & Code Generation
+title: CLI and code generation
 description: Create projects, run the hot-reload dev server, inspect routes and security, generate modules, manage SQL migrations, and emit TypeScript SDKs with veyrheim-cli.
 ---
 
@@ -19,7 +19,7 @@ Once the custom domain is active, the site will serve the same installer at `htt
 
 The installer checks the archive against `SHA256SUMS.txt` and places `veyrheim` in `$HOME/.local/bin`. Set `VEYRHEIM_INSTALL_DIR` to change the target directory. To install a pinned release tag, set `VEYRHEIM_VERSION` or pass the tag as a script argument:
 
-```bash
+```bash title="Install a pinned CLI release" lineNumbers
 curl -fsSL https://veyrheim.vercel.app/install.sh | VEYRHEIM_VERSION=cli-v0.1.0 sh
 
 # Or pass the release tag as a script argument
@@ -30,7 +30,7 @@ On Windows, download the `x86_64-pc-windows-msvc` ZIP archive from [GitHub Relea
 
 To build from a local checkout of [`Veyrheim/veyrheim`](https://github.com/Veyrheim/veyrheim), run `make install-cli` or install the binary with Cargo:
 
-```bash
+```bash title="Build from a local checkout" lineNumbers
 make install-cli
 
 # Equivalent Cargo command
@@ -64,30 +64,32 @@ Use `new`, `serve`, `build`, and `start` to create, run, compile, and launch a V
 
 Run `veyrheim new` without arguments in a terminal to use the interactive wizard for the project name, starter resource, database backend, and default HTTP port. Pass flags directly to skip prompts:
 
-```bash
-# In-memory starter project with zero database setup
+```bash title="Scaffold a new project" lineNumbers
+# SQLite starter project (default backend) with SeaORM, .env, and initial SQL migration
 veyrheim new acme-api --resource Product
 
-# PostgreSQL starter project with SeaORM, .env, and initial SQL migration
+# PostgreSQL starter project
 veyrheim new acme-api --resource Product --db postgres --port 4000
+
+# MySQL starter project
+veyrheim new acme-api --resource Product --db mysql --port 4000
 ```
 
 `veyrheim new` accepts these options:
 
 - `--dir <path>` sets the target folder. Defaults to `./<kebab-name>`.
 - `--resource <Name>` sets the starter resource name. Defaults to `Item`.
-- `--db <backend>` selects the database backend (`none`, `sqlite`, `postgres`, or `mysql`). Defaults to `none`.
-- `--orm` is a compatibility alias for `--db sqlite`.
+- `--db <backend>` selects the database backend (`sqlite`, `postgres`, or `mysql`). Defaults to `sqlite`.
 - `--port <port>` sets the default HTTP port in `src/main.rs` and `.env`. Defaults to `3000`.
 - `--force` overwrites existing files.
 
-When `--db` is `sqlite`, `postgres`, or `mysql`, `veyrheim new` adds `sea-orm` with the matching SQLx driver (`sqlx-sqlite`, `sqlx-postgres`, or `sqlx-mysql`). It also writes `DATABASE_URL` into `.env` and `.env.example`, and creates `migrations/0001_create_<plural_resource>.sql` alongside `seeds/.gitkeep`.
+Every generated project includes `dotenvy` and `sea-orm` with the matching SQLx driver (`sqlx-sqlite`, `sqlx-postgres`, or `sqlx-mysql`). It writes `DATABASE_URL` into `.env` and `.env.example`, creates `migrations/0001_create_<plural_resource>.sql` with dialect-specific UUID primary keys (`TEXT` on SQLite, `UUID` on PostgreSQL, `BINARY(16)` on MySQL), creates `seeds/.gitkeep`, and generates a `tests/api_test.rs` suite that connects to a temporary `.sqlite` file on SQLite or `TEST_DATABASE_URL` and `DATABASE_URL` on PostgreSQL and MySQL rather than an in-memory database.
 
 ### `veyrheim serve`
 
 `veyrheim serve` (alias `dev`) builds and starts the development server with a built-in filesystem watcher for hot reload.
 
-```bash
+```bash title="Run the development server" lineNumbers
 # Start on http://127.0.0.1:3000 with hot reload and open /docs
 veyrheim serve --open
 
@@ -115,7 +117,7 @@ veyrheim serve --host 0.0.0.0 --port 4000 --no-watch
 
 `veyrheim build` compiles the application binary with Cargo's `--release` profile by default, then prints build time and binary size.
 
-```bash
+```bash title="Compile the application" lineNumbers
 # Release build and OpenAPI 3.1 artifact export
 veyrheim build --dump-openapi dist/openapi.json
 
@@ -136,7 +138,7 @@ veyrheim build --debug --target x86_64-unknown-linux-musl --features orm,cache
 
 `veyrheim start` runs the prebuilt `release` binary with `.env` and `.env.local` loaded.
 
-```bash
+```bash title="Run the release binary" lineNumbers
 # Apply pending SQL migrations, build if missing, and start the release binary
 veyrheim start --migrate --build --host 0.0.0.0 --port 8080
 ```
@@ -160,7 +162,7 @@ Inspection commands read an `AppManifest` through a three-tier pipeline:
 
 Projects created with `veyrheim new` already call `handle_cli_hook()`. In an existing project, add the hook check to `src/main.rs` right after you build `BuiltApp`:
 
-```rust title="src/main.rs"
+```rust title="src/main.rs" lineNumbers
 let app = bookstore::build_app(&db)?;
 if app.handle_cli_hook().await? {
     return Ok(());
@@ -186,7 +188,7 @@ All introspection commands accept `--url <url>`, `-p` or `--package <name>`, `--
 
 These examples run the inspection commands against the workspace `bookstore` package:
 
-```bash
+```bash title="Inspect the bookstore package" lineNumbers
 # Inspect routes as JSON, excluding documentation endpoints
 veyrheim route:list -p bookstore --api-only --format json
 
@@ -211,17 +213,17 @@ The `make:*` namespace includes 13 generators for resources, ORM modules, handle
 
 | Command | Output path (default) | Auto-wires `src/lib.rs` | Key flags |
 | --- | --- | --- | --- |
-| `make:resource [name]` | `src/<snake>/` | Yes (`--no-wire`) | `--path`, `--id-type` (`uuid`, `i32`, `string`), `--operations`, `--fields`, `--security`, `--orm`, `--dir`, `--force` |
-| `make:entity [name]` | `src/<snake>/entity/mod.rs` | No | `--table`, `--id-type`, `--fields`, `--belongs-to` (repeatable), `--dir`, `--force` |
+| `make:resource [name]` | `src/<snake>/` | Yes (`--no-wire`) | `--path`, `--operations`, `--fields`, `--security`, `--dir`, `--force` |
+| `make:entity [name]` | `src/<snake>/entity/mod.rs` | No | `--table`, `--fields`, `--belongs-to` (repeatable), `--dir`, `--force` |
 | `make:mapper <name>` | `src/<snake>/mapper/mod.rs` | No | `--fields`, `--dir`, `--force` |
-| `make:provider [name]` | `src/<snake>/provider/<stem>.rs` | No | `--resource`, `--kind` (`item`, `collection`, `subresource`), `--uri-var`, `--state`, `--orm`, `--dir`, `--force` |
-| `make:processor [name]` | `src/<snake>/processor/<stem>.rs` | No | `--resource`, `--kind` (`create`, `update`, `delete`, `custom`, `messenger`), `--input`, `--output`, `--state`, `--orm`, `--dir`, `--force` |
+| `make:provider [name]` | `src/<snake>/provider/<stem>.rs` | No | `--resource`, `--kind` (`item`, `collection`, `subresource`), `--uri-var`, `--state`, `--dir`, `--force` |
+| `make:processor [name]` | `src/<snake>/processor/<stem>.rs` | No | `--resource`, `--kind` (`create`, `update`, `delete`, `custom`, `messenger`), `--input`, `--output`, `--state`, `--dir`, `--force` |
 | `make:dto <name>` | `src/dto/<snake>.rs` | No | `--kind` (`input`, `output`, or `both`, default `both`), `--fields`, `--dir`, `--force` |
 | `make:voter <name>` | `src/<snake>.rs` | Yes (`--no-wire`) | `--resource`, `--attribute` (default `RESOURCE_EDIT`), `--dir`, `--force` |
 | `make:authenticator [name]` | `src/<snake>.rs` | Yes (`--no-wire`) | `--kind` (`jwt`, `api-key`, `bearer`), `--dir`, `--force` |
 | `make:hook <name>` | `src/<snake>.rs` | Yes (`--no-wire`) | `--dir`, `--force` |
 | `make:filter <name>` | `src/filters/<snake>.rs` | No | `--param` (default `q`), `--value-type` (default `String`), `--dir`, `--force` |
-| `make:test <resource>` | `tests/<snake>_http.rs` | No | `--path`, `--orm`, `--dir` (default `tests`), `--force` |
+| `make:test <resource>` | `tests/<snake>_http.rs` | No | `--path`, `--dir` (default `tests`), `--force` |
 | `make:seeder <name>` | `seeds/<ts>_<snake>.sql` | No | `--sql`, `--rust` (`src/seeders/<snake>.rs`), `--table`, `--dir`, `--seeds-dir`, `--force` |
 | `make:migration <name>` | `migrations/<ts>_<name>.sql` | No | `--dir`, `--project-dir`, `-p` or `--package` |
 
@@ -231,19 +233,19 @@ Every `make:*` command also accepts its kebab-case alias (for example `make-reso
 
 `make:resource` keeps the pure API contract in `src/<snake>/mod.rs` with zero persistence attributes and generates explicit providers and processors in dedicated submodules:
 
-```bash
+```bash title="Generate an ORM resource slice" lineNumbers
 # ORM vertical slice with entity, mapper, providers, and processors
 veyrheim make:resource Article \
-  --orm \
-  --id-type uuid \
   --operations get,get_collection,post,patch,delete \
   --fields "title:String,views:i32,summary:Option<String>" \
   --security "is_granted('ROLE_USER')"
 ```
 
-Passing `--orm` generates this directory layout:
+`make:resource` and `make:entity` always generate time-ordered UUID v7 primary keys with an `id: Uuid` field. Generated create processors assign new IDs with `Uuid::now_v7()`.
 
-```text
+`make:resource` generates this directory layout:
+
+```text title="src/article/ layout" lineNumbers
 src/article/
 ├── mod.rs                 # Pure #[derive(ApiResource)] contract
 ├── entity/mod.rs          # SeaORM table model
@@ -261,7 +263,7 @@ src/article/
 
 These examples cover other common generators:
 
-```bash
+```bash title="Generate auth, DTO, filter, test, and seeder modules" lineNumbers
 # Generate a JWT authenticator and a resource-scoped voter (both auto-wired into src/lib.rs)
 veyrheim make:authenticator JwtAuth --kind jwt
 veyrheim make:voter ArticleOwnerVoter --resource Article --attribute ARTICLE_EDIT
@@ -269,13 +271,13 @@ veyrheim make:voter ArticleOwnerVoter --resource Article --attribute ARTICLE_EDI
 # Generate a custom input and output DTO, a filter, an integration test, and a SQL seeder
 veyrheim make:dto PublishArticle --kind both --fields "publish_at:String"
 veyrheim make:filter RecentArticlesFilter --param days --value-type i64
-veyrheim make:test Article --orm
+veyrheim make:test Article
 veyrheim make:seeder Articles --sql --table articles
 ```
 
 ## Database and SQL migrations
 
-Database (`db:*`) and migration (`migrations:*`) commands work against SQLite (`sqlite:`), PostgreSQL (`postgres://` or `postgresql://`), and MySQL or MariaDB (`mysql://` or `mariadb://`).
+Database (`db:*`) and migration (`migrations:*`) commands work against file-backed SQLite (`sqlite:`), PostgreSQL (`postgres://` or `postgresql://`), and MySQL or MariaDB (`mysql://` or `mariadb://`). Both namespaces reject in-memory SQLite (`:memory:`) URLs.
 
 Connection URLs resolve in this order:
 
@@ -308,7 +310,7 @@ All `db:*` and database-connected `migrations:*` commands also accept `-p` or `-
 
 Run these commands for a standard database setup and migration flow:
 
-```bash
+```bash title="Run a database setup and migration flow" lineNumbers
 veyrheim db:create --if-not-exists
 veyrheim migrations:diff create_articles
 veyrheim migrations:migrate --dry-run
@@ -321,7 +323,7 @@ veyrheim db:seed
 
 Single-file migrations use `<version>_<snake_name>.sql` with `-- migrate:up` and `-- migrate:down` section markers:
 
-```sql title="migrations/20260401120000_create_articles.sql"
+```sql title="migrations/20260401120000_create_articles.sql" lineNumbers
 -- migrate:up
 CREATE TABLE articles (
     id TEXT PRIMARY KEY,
@@ -350,7 +352,7 @@ For each migration, `veyrheim-cli` computes a deterministic 64-bit FNV-1a hexade
 
 When you omit `--input`, `generate:ts` introspects the current Veyrheim project through its compiled CLI hook (`handle_cli_hook()`). You can also point `--input` at a live server OpenAPI URL or a local OpenAPI JSON file:
 
-```bash
+```bash title="Generate a TypeScript SDK" lineNumbers
 # Generate directly from the current project without running a server
 veyrheim generate:ts \
   --output frontend/src/api/client.ts \
@@ -389,7 +391,7 @@ The generated TypeScript SDK handles these details automatically:
 
 `veyrheim completions` (alias `completion`) prints shell completion scripts to stdout for `bash`, `zsh`, `fish`, `elvish`, and `powershell` (also `ps` and `pwsh`).
 
-```bash
+```bash title="Install shell completions" lineNumbers
 # Zsh
 veyrheim completions zsh > ~/.zfunc/_veyrheim
 
@@ -399,3 +401,20 @@ veyrheim completions bash > ~/.local/share/bash-completion/completions/veyrheim
 # Fish
 veyrheim completions fish > ~/.config/fish/completions/veyrheim.fish
 ```
+
+## Next steps
+
+<Cards>
+  <Card title="Quickstart" href="/docs/quickstart">
+    Walk through declaring a resource, writing providers and processors, and running the Bookstore API.
+  </Card>
+  <Card title="Testing with veyrheim-test" href="/docs/tooling/testing">
+    Exercise generated tests and JSON-LD pipelines in-process with TestClient.
+  </Card>
+  <Card title="OpenAPI, JSON Schema & UIs" href="/docs/hypermedia/openapi-and-uis">
+    Configure OpenAPI 3.1 metadata and security schemes consumed by generate:ts.
+  </Card>
+  <Card title="Architecture Decision Records" href="/docs/architecture/adrs">
+    Read ADR 0007 for the CLI console, AppManifest introspection, and migration design.
+  </Card>
+</Cards>

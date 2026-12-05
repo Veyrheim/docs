@@ -1,0 +1,173 @@
+---
+title: Validation
+description: Validate write payloads with garde, configure per-operation validation groups with ValidationContext and when_group, and return Hydra ConstraintViolation responses.
+---
+
+Veyrheim validates incoming write payloads automatically after deserialization (and RFC 7396 merge patch application on `PATCH`) and before calling your `Processor`. Any validation failure aborts the pipeline with `422 Unprocessable Entity` and a JSON-LD `ConstraintViolation` body.
+
+## Validating resources with `garde`
+
+Derive `garde::Validate` alongside `ApiResource`, add `#[garde(allow_unvalidated)]` on the struct, and place `#[garde(...)]` rules on validated fields:
+
+```rust title="src/book/mod.rs" lineNumbers
+use rust_decimal::Decimal;
+use uuid::Uuid;
+use veyrheim::ApiResource;
+
+#[derive(ApiResource, garde::Validate, Default, Clone, Debug)]
+#[garde(allow_unvalidated)]
+#[api(
+    short_name = "Book",
+    path = "/api/books",
+    operations(
+        post(processor = CreateBookProcessor),
+        put(provider = BookItemProvider, processor = UpdateBookProcessor),
+        patch(provider = BookItemProvider, processor = UpdateBookProcessor),
+    ),
+)]
+pub struct Book {
+    #[api(read, identifier)]
+    pub id: Uuid,
+
+    #[api(read, write)]
+    #[garde(length(min = 1, max = 255))]
+    pub title: String,
+
+    #[api(read, write)]
+    #[garde(range(min = Decimal::ZERO, max = Decimal::from(10_000)))]
+    pub price: Decimal,
+
+    #[api(read, write)]
+    #[garde(range(min = 1400, max = 2100))]
+    pub published_year: i32,
+}
+```
+
+`#[derive(ApiResource)]` detects `#[garde(...)]` or `#[api(validate)]` on the struct and generates `ValidateResource` automatically. Structs without either attribute receive a no-op `ValidateResource` implementation.
+
+<Callout title="Why #[garde(allow_unvalidated)] is recommended" type="info">
+By default, `garde` requires every struct field to declare either a rule or `#[garde(skip)]`. Adding `#[garde(allow_unvalidated)]` once on the struct skips non-validated fields such as `id` and `published_at` without per-field boilerplate.
+</Callout>
+
+For the full rationale behind choosing `garde` (nested context propagation, native `rust_decimal::Decimal` ranges, and flat error paths), see [Architecture Decision Records](/docs/architecture/adrs).
+
+## Hydra `ConstraintViolation` responses
+
+When `validate_resource` fails, Veyrheim converts the `garde::Report` into `Vec<ConstraintViolation>` and responds with HTTP `422 Unprocessable Entity` and `Content-Type: application/ld+json; charset=utf-8`:
+
+```json
+{
+  "@context": "/api/contexts/ConstraintViolation",
+  "@id": "/validation_errors/constraint_violation",
+  "@type": "ConstraintViolation",
+  "title": "An error occurred",
+  "detail": "reviewerName: length is lower than 1\nrating: greater than 5",
+  "status": 422,
+  "type": "/validation_errors/constraint_violation",
+  "violations": [
+    {
+      "propertyPath": "reviewerName",
+      "message": "length is lower than 1"
+    },
+    {
+      "propertyPath": "rating",
+      "message": "greater than 5"
+    }
+  ]
+}
+```
+
+Top-level Rust field names in `propertyPath` are remapped to the resource's serialized property names. When `#[api(name_converter = "camel_case")]` is active on `Review`, a violation on `reviewer_name` emits `"propertyPath": "reviewerName"`.
+
+## Per-operation validation groups
+
+Different write operations often enforce different rules on the same resource. Enable context-aware validation by adding `#[garde(context(ValidationContext))]` to your struct, declaring `validation_groups = [...]` on operations, and gating rules with `veyrheim::when_group`:
+
+```rust title="src/volume/mod.rs" lineNumbers
+use uuid::Uuid;
+use veyrheim::{ApiResource, ValidationContext, garde, when_group};
+
+fn non_blank_on_create(val: &str) -> garde::Result {
+    if val.trim().is_empty() {
+        return Err(garde::Error::new("must not be blank on create"));
+    }
+    Ok(())
+}
+
+#[derive(ApiResource, garde::Validate, Default, Clone, Debug)]
+#[garde(context(ValidationContext))]
+#[garde(allow_unvalidated)]
+#[api(
+    short_name = "Volume",
+    path = "/api/volumes",
+    operations(
+        post(
+            processor = CreateVolumeProcessor,
+            validation_groups = ["Default", "create"],
+        ),
+        put(
+            provider = VolumeItemProvider,
+            processor = UpdateVolumeProcessor,
+            validation_groups = ["Default", "update"],
+        ),
+        patch(
+            provider = VolumeItemProvider,
+            processor = UpdateVolumeProcessor,
+            validation_groups = ["Default", "update"],
+        ),
+    ),
+)]
+pub struct Volume {
+    #[api(read, identifier)]
+    pub id: Uuid,
+
+    #[api(read, write)]
+    #[garde(length(min = 2, max = 100))]
+    #[garde(custom(when_group("create", non_blank_on_create)))]
+    pub book_title: String,
+}
+```
+
+Operations that omit `validation_groups` run with `&["Default"]`. For cross-field checks or multi-group logic, write a custom `garde` validator taking `(&T, &ValidationContext)` and inspect `ctx.has_group("create")` or `ctx.groups()`.
+
+## Domain validation inside processors
+
+Constraints that require database lookups or external calls (such as unique constraints or foreign-key existence checks) belong inside your `Processor`, never on the API resource struct. Return `ApiError::validation(...)` to emit the exact same `422 ConstraintViolation` wire format:
+
+```rust title="src/book/processor/create.rs" lineNumbers
+use veyrheim::{ApiError, ConstraintViolation};
+
+if isbn_already_exists(&self.db, &book.isbn).await? {
+    return Err(ApiError::validation(vec![ConstraintViolation::new(
+        "isbn",
+        "A book with this ISBN already exists.",
+    )]));
+}
+```
+
+`veyrheim::orm::ensure_iri_exists` follows this exact pattern when a referenced `Iri<T>` row is missing from the database.
+
+## Validation order on writes
+
+On `POST`, `PUT`, and `PATCH`, errors appear in three distinct layers so clients receive precise status codes:
+
+1. **Deserialization and route parsing (`400 Bad Request`).** Malformed JSON, wrong types, missing required fields on `POST` or `PUT`, `null` on a non-nullable field during `PATCH`, or foreign `Iri<T>` routes fail before validation runs.
+2. **Contract validation (`422 Unprocessable Entity`).** `ValidateResource` runs on the hydrated resource struct with the operation's `ValidationContext` before `Processor::process`.
+3. **Processor domain checks (`422` or `409`).** Your processor checks database existence or business invariants and returns `ApiError::validation(...)` or `ApiError::conflict(...)`.
+
+## Next steps
+
+<Cards>
+  <Card title="Relations and subresources" href="/docs/data/relations-and-subresources">
+    Validate foreign Iri references inside processors with ensure_iri_exists.
+  </Card>
+  <Card title="Operations" href="/docs/core/operations">
+    Review the complete POST, PUT, and PATCH pipelines and RFC 7396 merge patch rules.
+  </Card>
+  <Card title="Security" href="/docs/production/security">
+    Combine validation with post-denormalize security checks before persistence.
+  </Card>
+  <Card title="Testing" href="/docs/tooling/testing">
+    Assert 422 ConstraintViolation payloads in-process with TestClient.
+  </Card>
+</Cards>

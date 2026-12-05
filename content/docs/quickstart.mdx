@@ -1,26 +1,43 @@
 ---
 title: Quickstart
-description: Declare a Veyrheim API resource, write explicit providers and processors, and run the Bookstore server.
+description: Build a SQLite-backed Veyrheim API with UUID v7 primary keys, send JSON-LD and merge-patch requests, and run the Bookstore reference server.
 ---
 
-This guide walks through declaring a Veyrheim API resource, implementing explicit state providers
-and processors, and mounting a JSON-LD / Hydra API with Swagger UI, ReDoc, and Scalar.
+In this tutorial, you create a SQLite-backed Veyrheim API for a `Book` resource, inspect the generated contract and handlers, send JSON-LD and merge-patch requests, and run the in-process test suite.
 
-## 1. Declare the API Resource Contract
+## 1. Create a project and apply migrations
 
-An API resource struct describes only the public JSON-LD contract. Never place database or
-object-mapper attributes on a resource:
+Generate a new SQLite project with a starter `Book` resource and run the initial SQL migration:
 
-```rust title="src/book/mod.rs"
+```bash
+veyrheim new bookstore-api --resource Book --db sqlite
+cd bookstore-api
+veyrheim migrations:migrate
+```
+
+`veyrheim new` creates the `src/book/` vertical slice with a time-ordered UUID v7 primary key (`id: Uuid`, assigned via `Uuid::now_v7()`), a SeaORM entity, an exhaustive column mapper, providers, processors, and an integration test. `veyrheim migrations:migrate` creates `bookstore_api.sqlite` and applies `migrations/0001_create_books.sql`.
+
+## 2. Declare the API resource contract
+
+Open `src/book/mod.rs`. The resource struct declares only the public JSON-LD contract and carries zero database attributes:
+
+```rust title="src/book/mod.rs" lineNumbers
 use rust_decimal::Decimal;
-use veyrheim::{ApiResource, Uuid};
+use uuid::Uuid;
+use veyrheim::ApiResource;
 
-#[derive(ApiResource, Default, Clone, Debug)]
+use self::processor::{CreateBookProcessor, DeleteBookProcessor, UpdateBookProcessor};
+use self::provider::{BookCollectionProvider, BookItemProvider};
+
+#[derive(ApiResource, garde::Validate, Default, Clone, Debug)]
+#[garde(allow_unvalidated)]
 #[api(
     short_name = "Book",
     path = "/api/books",
     types = ["https://schema.org/Book"],
     pagination(items_per_page = 30, max_items_per_page = 100, client_items_per_page = true),
+    order(title = "asc"),
+    validate,
     operations(
         get(provider = BookItemProvider),
         get_collection(provider = BookCollectionProvider),
@@ -33,93 +50,207 @@ use veyrheim::{ApiResource, Uuid};
 pub struct Book {
     #[api(read, identifier)]
     pub id: Uuid,
-    #[api(read, write, iri = "https://schema.org/name")]
+    #[api(read, write, filter(search = "partial", case_insensitive), sortable, iri = "https://schema.org/name")]
+    #[garde(length(min = 1, max = 255))]
     pub title: String,
-    #[api(read, write)]
+    #[api(read, write, filter(range), sortable)]
     pub price: Decimal,
-    #[api(read, write)]
+    #[api(read, write, filter(exists))]
     pub summary: Option<String>,
-    #[api(read, write)]
+    #[api(read, write, filter(numeric), sortable)]
     pub published_year: i32,
 }
 ```
 
-At compile time, `#[derive(ApiResource)]` generates:
+At compile time, `#[derive(ApiResource)]` generates `Book::METADATA`, typed DTOs (`BookRead`, `BookWrite`, and `BookPatch`), `BookFilterable`, `BookFilters`, and static assertions verifying that every declared provider and processor implements the required trait for `Book`.
 
-- `Book::METADATA: &'static ResourceMetadata`
-- Typed DTOs: `BookRead`, `BookWrite`, and `BookPatch` (using `PatchField<T>` for RFC 7396 merge patch)
-- Static checks ensuring every declared provider/processor implements the right trait for `Book`
+## 3. Implement explicit providers and processors
 
-## 2. Implement Explicit Providers & Processors
+Each provider and processor owns its database queries and explicit mapping. The `#[provider(...)]` and `#[processor(...)]` attribute macros generate the backing struct, `const fn new(...)`, and startup injection from `App::state(...)`.
 
-Providers and processors own all data access and mapping (SQL, HTTP, or in-memory). With
-`#[veyrheim::provider(...)]`, `#[veyrheim::processor(...)]`, and `veyrheim-orm`:
-
-```rust title="src/book/provider/item.rs"
+```rust title="src/book/provider/item.rs" lineNumbers
 use sea_orm::{DatabaseConnection, EntityTrait};
 use veyrheim::orm::OrmResultExt;
 use veyrheim::{ApiError, ItemContext, ItemProvider, provider};
 
+use crate::book::mapper::to_book;
+use crate::book::{Book, entity};
+
 #[provider(db: DatabaseConnection)]
 impl ItemProvider<Book> for BookItemProvider {
     async fn provide(&self, ctx: &ItemContext<Book>) -> Result<Option<Book>, ApiError> {
-        let model = entity::Entity::find_by_id(*ctx.id())
+        let row = entity::Entity::find_by_id(*ctx.id())
             .one(&self.db)
             .await
             .into_api_error()?;
-        Ok(model.map(to_book))
+        Ok(row.map(to_book))
     }
 }
 ```
 
-```rust title="src/book/provider/collection.rs"
-use sea_orm::{DatabaseConnection, EntityTrait, QueryOrder};
-use veyrheim::orm::paginate;
+```rust title="src/book/provider/collection.rs" lineNumbers
+use sea_orm::{DatabaseConnection, EntityTrait};
+use veyrheim::orm::{OrmQueryExt, paginate};
 use veyrheim::{ApiError, CollectionContext, CollectionProvider, Page, provider};
+
+use crate::book::mapper::{book_column, to_book};
+use crate::book::{Book, entity};
 
 #[provider(db: DatabaseConnection)]
 impl CollectionProvider<Book> for BookCollectionProvider {
     async fn provide(&self, ctx: &CollectionContext<Book>) -> Result<Page<Book>, ApiError> {
-        let query = entity::Entity::find().order_by_asc(entity::Column::Id);
+        let query = entity::Entity::find()
+            .apply_filters(ctx.filters(), book_column)
+            .apply_order(ctx.order(), book_column);
         paginate(query, ctx.pagination(), &self.db, to_book).await
     }
 }
 ```
 
-<Callout title="Startup dependency injection">
-`#[provider(...)]` and `#[processor(...)]` generate the backing struct, `const fn new(...)`, and
-automatic dependency resolution from `App::state(...)`. Manual structs registered via
-`.provider(...)` / `.processor(...)` remain supported and override injected instances whenever present.
-</Callout>
+```rust title="src/book/processor/create.rs" lineNumbers
+use sea_orm::ActiveValue::Set;
+use sea_orm::{ActiveModelTrait, DatabaseConnection};
+use uuid::Uuid;
+use veyrheim::orm::OrmResultExt;
+use veyrheim::{ApiError, ProcessContext, Processor, processor};
 
-## 3. Build & Serve with Fail-Fast Validation
+use crate::book::mapper::to_book;
+use crate::book::{Book, entity};
 
-Mount all API endpoints cleanly under `/api` via `App::prefix("/api")`, leaving `/` free for your
-application landing page or frontend shell:
+#[processor(db: DatabaseConnection)]
+impl Processor<Book> for CreateBookProcessor {
+    async fn process(
+        &self,
+        book: Book,
+        _ctx: &ProcessContext<Book>,
+    ) -> Result<Option<Book>, ApiError> {
+        let saved = entity::ActiveModel {
+            id: Set(Uuid::now_v7()),
+            title: Set(book.title),
+            price: Set(book.price),
+            summary: Set(book.summary),
+            published_year: Set(book.published_year),
+        }
+        .insert(&self.db)
+        .await
+        .into_api_error()?;
 
-```rust title="src/lib.rs"
-use veyrheim::openapi::OpenApiInfo;
-use veyrheim::App;
-
-let api_router = App::new()
-    .prefix("/api")
-    .state(db.clone())
-    .resource::<Book>()
-    .openapi_info(OpenApiInfo::new("Bookstore API", "0.1.0"))
-    .docs("/docs")
-    .redoc("/redoc")
-    .scalar("/scalar")
-    .build()?
-    .into_router();
+        Ok(Some(to_book(saved)))
+    }
+}
 ```
 
-If any operation references an unregistered provider, processor, or missing `.state(...)`
-dependency, `App::build()` fails immediately at startup with a complete list of every missing
-binding.
+For details on `book_column` and exhaustive column coverage, see [Filters and sorting](/docs/data/filters-and-sorting).
 
-## 4. Run the Reference Bookstore Server
+## 4. Wire the application
 
-Clone the [framework repository](https://github.com/Veyrheim/veyrheim) and start the example server:
+Mount all API routes under `/api` in `src/lib.rs`, register shared state with `.state(db)`, register each resource with `.resource::<Book>()`, and call `.build()?`:
+
+```rust title="src/lib.rs" lineNumbers
+pub mod book;
+
+use sea_orm::DatabaseConnection;
+use veyrheim::openapi::OpenApiInfo;
+use veyrheim::{App, BuildError, BuiltApp};
+
+use crate::book::Book;
+
+pub fn build_app(db: DatabaseConnection) -> Result<BuiltApp, BuildError> {
+    App::new()
+        .prefix("/api")
+        .openapi_info(OpenApiInfo::new("Bookstore API", "0.1.0"))
+        .docs("/docs")
+        .redoc("/redoc")
+        .scalar("/scalar")
+        .state(db)
+        .resource::<Book>()
+        .build()
+}
+```
+
+In `src/main.rs`, call `app.handle_cli_hook().await?` before binding `TcpListener` so `veyrheim route:list` and `veyrheim about` can inspect your compiled routes without booting a server:
+
+```rust title="src/main.rs" lineNumbers
+let app = bookstore_api::build_app(db)?;
+if app.handle_cli_hook().await? {
+    return Ok(());
+}
+
+let listener = TcpListener::bind(&addr).await?;
+axum::serve(listener, app.into_router()).await?;
+```
+
+<Callout title="Fail-fast startup validation" type="info">
+If any operation references an unregistered provider, processor, or missing `.state(...)` dependency, `App::build()` fails immediately with `BuildError::MissingBindings` listing every missing binding at once.
+</Callout>
+
+## 5. Run the server and send requests
+
+List the compiled routes, then start the development server with hot reload and open Swagger UI in your browser:
+
+```bash
+veyrheim route:list
+veyrheim serve --open
+```
+
+Create a book with `Content-Type: application/ld+json`:
+
+```bash
+curl -i -X POST http://127.0.0.1:3000/api/books \
+  -H "Accept: application/ld+json" \
+  -H "Content-Type: application/ld+json" \
+  -d '{
+    "title": "Dune",
+    "price": "19.99",
+    "summary": "Desert planet epic by Frank Herbert.",
+    "published_year": 1965
+  }'
+```
+
+The server returns `201 Created` with `Location` and `Content-Location` headers set to the new book IRI and a JSON-LD body:
+
+```json
+{
+  "@context": "/api/contexts/Book",
+  "@id": "/api/books/01950f4b-8a2c-7d1e-9b3a-4c5d6e7f8a90",
+  "@type": "https://schema.org/Book",
+  "id": "01950f4b-8a2c-7d1e-9b3a-4c5d6e7f8a90",
+  "title": "Dune",
+  "price": "19.99",
+  "summary": "Desert planet epic by Frank Herbert.",
+  "published_year": 1965
+}
+```
+
+Query the collection with filters and sorting:
+
+```bash
+curl -s "http://127.0.0.1:3000/api/books?title=dune&order\[price\]=desc" \
+  -H "Accept: application/ld+json"
+```
+
+Partially update the book using RFC 7396 merge patch (`Content-Type: application/merge-patch+json`), setting `summary` to `null` while leaving all other fields intact:
+
+```bash
+curl -s -X PATCH http://127.0.0.1:3000/api/books/01950f4b-8a2c-7d1e-9b3a-4c5d6e7f8a90 \
+  -H "Accept: application/ld+json" \
+  -H "Content-Type: application/merge-patch+json" \
+  -d '{ "summary": null }'
+```
+
+## 6. Run the integration tests
+
+Run the generated in-process test suite in `tests/api_test.rs`:
+
+```bash
+cargo test
+```
+
+`veyrheim-test` sends real HTTP requests through your Axum router in memory, asserts JSON-LD media types, validates responses against your generated JSON Schema Draft 2020-12 definitions, and verifies `404` Hydra error payloads after deletion.
+
+## 7. Run the reference Bookstore server
+
+To see ORM resources, non-SQL providers, read-only enum resources, JWT authentication, and HTTP caching working together, clone the main repository and run the seeded Bookstore example:
 
 ```bash
 git clone https://github.com/Veyrheim/veyrheim.git
@@ -127,16 +258,32 @@ cd veyrheim
 make dev
 ```
 
-This launches the seeded Bookstore example (UUID v7 primary keys, SQLite and non-SQL providers, JWT
-auth, and HTTP caching) and opens the landing page at `http://127.0.0.1:3000/`:
+`make dev` launches the server on `http://127.0.0.1:3000` with these endpoints:
 
-- `GET http://127.0.0.1:3000/` — Bookstore editorial landing page with live JSON-LD shelf
-- `GET http://127.0.0.1:3000/api` — Hydra API Entrypoint
-- `GET http://127.0.0.1:3000/api/docs` — Swagger UI
-- `GET http://127.0.0.1:3000/api/redoc` — ReDoc UI
-- `GET http://127.0.0.1:3000/api/scalar` — Scalar UI
-- `GET http://127.0.0.1:3000/api/docs.json` — OpenAPI 3.1 JSON
-- `GET http://127.0.0.1:3000/api/docs.jsonld` — Hydra `hydra:ApiDocumentation`
-- `GET http://127.0.0.1:3000/api/books` — JSON-LD / Hydra collection
-- `POST http://127.0.0.1:3000/api/books` (`Content-Type: application/ld+json`)
-- `PATCH http://127.0.0.1:3000/api/books/{id}` (`Content-Type: application/merge-patch+json`)
+- `GET http://127.0.0.1:3000/` serves the Bookstore landing page.
+- `GET http://127.0.0.1:3000/api` serves the Hydra Entrypoint.
+- `GET http://127.0.0.1:3000/api/docs` serves Swagger UI.
+- `GET http://127.0.0.1:3000/api/redoc` serves ReDoc.
+- `GET http://127.0.0.1:3000/api/scalar` serves Scalar.
+- `GET http://127.0.0.1:3000/api/docs.json` serves the OpenAPI 3.1 specification.
+- `GET http://127.0.0.1:3000/api/docs.jsonld` serves `hydra:ApiDocumentation`.
+- `GET http://127.0.0.1:3000/api/books` serves the SQLite-backed `Book` collection.
+- `GET http://127.0.0.1:3000/api/quotes` serves the non-SQL `FeaturedQuote` collection.
+- `GET http://127.0.0.1:3000/api/book-statuses` serves the zero-config `BookStatus` enum resource.
+
+## Next steps
+
+<Cards>
+  <Card title="Project structure" href="/docs/project-structure">
+    Learn how Veyrheim organizes resource slices, mappers, migrations, and entry points.
+  </Card>
+  <Card title="API resources" href="/docs/core/resources">
+    Explore every #[api(...)] attribute, DTO rule, and read-only enum resource.
+  </Card>
+  <Card title="Providers and processors" href="/docs/core/providers-and-processors">
+    Write typed state providers and processors for SQL, HTTP, or in-memory data sources.
+  </Card>
+  <Card title="Testing" href="/docs/tooling/testing">
+    Write fast in-process integration tests with TestClient and schema assertions.
+  </Card>
+</Cards>

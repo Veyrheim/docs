@@ -1,44 +1,168 @@
 ---
-title: Workspace Overview & Design Principles
-description: Modular Cargo workspace boundaries separating core contracts, macros, serialization, HTTP transport, persistence helpers, and tooling.
+title: Workspace overview
+description: Cargo workspace crate boundaries, vertical-slice project layout, and machine-readable documentation endpoints for AI coding agents.
 ---
 
-Veyrheim is structured as a modular Cargo workspace (MSRV 1.94) so the core
-domain contracts and macro metadata remain completely independent of HTTP servers and database
-libraries.
+Veyrheim organizes its contracts, macros, serialization, HTTP transport, persistence helpers, caching, testing utilities, and CLI across ten crates in a single Cargo workspace. The workspace targets Rust Edition 2024 with MSRV 1.94 and enforces `unsafe_code = "forbid"` across every crate.
 
-## Crate overview
+## Workspace crates
+
+Keeping all ten crates in one workspace ensures macro codegen, facade feature flags, HTTP pipelines, and CLI introspection stay verified together on every pull request. The nine library crates release to crates.io on `v*` tags. `veyrheim-cli` sets `publish = false` and ships prebuilt binaries on `cli-v*` tags.
 
 | Crate | Responsibility |
 | --- | --- |
-| `veyrheim` | Facade crate re-exporting sub-crates behind Cargo feature flags |
-| `veyrheim-core` | Metadata types, `ItemProvider`, `CollectionProvider`, `Processor`, typed contexts, `Page<R>`, `Iri<T>`, `Embedded<T>`, security expressions and voters, lifecycle hooks, errors, filters (no HTTP server, no ORM) |
-| `veyrheim-macros` | `#[derive(ApiResource)]`, `#[provider(...)]`, and `#[processor(...)]` proc macros with spanned compile errors |
-| `veyrheim-jsonld` | JSON-LD / Hydra serialization, `@context`, collections, views, search, entrypoint, Hydra docs |
-| `veyrheim-openapi` | OpenAPI 3.1 and JSON Schema Draft 2020-12 generation |
-| `veyrheim-http` | HTTP router, `App::prefix`, request pipelines, content negotiation, startup DI registry, decorators, Criterion benchmarks |
-| `veyrheim-orm` | Reusable ORM helpers (`apply_filters`, `apply_order`, `paginate`, `paginate_cursor`, `ensure_iri_exists`, error conversion) |
-| `veyrheim-cache` | HTTP caching (SHA-256 `ETag`, `304`, `Cache-Control`, `Vary`, `Last-Modified`, `Cache-Tags`) and IRI invalidation (`VarnishBanPurger`, `InMemoryCachePurger`) |
-| `veyrheim-test` | In-process `TestClient`, JSON-LD / Hydra / JSON Schema assertions, `InMemoryStore` and `StaticFixtureProvider` fakes |
-| `veyrheim-cli` | Scaffolding (`veyrheim new`, `veyrheim make:resource`) and OpenAPI 3.1 TypeScript SDK generation (`veyrheim generate:ts`) |
+| `veyrheim` | Facade crate re-exporting sub-crates behind Cargo feature flags (`http`, `openapi`, `swagger-ui`, `redoc`, `scalar`, `orm`, `cache`, `auto-discovery`, `test-utils`, `full`). |
+| `veyrheim-core` | Metadata types, `ItemProvider`, `CollectionProvider`, `Processor`, typed contexts, `Page<R>`, `Iri<T>`, `Embedded<T>`, `SecurityExpr`, `SecurityVoter`, `Authenticator`, `LifecycleHook`, `AppManifest`, errors, and filters. Zero HTTP server or ORM dependencies. |
+| `veyrheim-macros` | `#[derive(ApiResource)]`, `#[provider(...)]`, and `#[processor(...)]` procedural macros with spanned compile-time diagnostics. |
+| `veyrheim-jsonld` | JSON-LD and Hydra serialization, external and inline `@context`, collections, `hydra:view`, `hydra:search`, Entrypoint, `hydra:ApiDocumentation`, and error documents. |
+| `veyrheim-openapi` | OpenAPI 3.1 document generation and standalone JSON Schema Draft 2020-12 builders. |
+| `veyrheim-http` | HTTP router, `App` builder, `App::prefix`, content negotiation, startup `StateRegistry` validation, decorators, `BuiltApp::handle_cli_hook()`, and Criterion benchmarks. |
+| `veyrheim-orm` | Reusable SeaORM query helpers (`apply_filters`, `apply_order`, `paginate`, `paginate_cursor`, `ensure_iri_exists`, and `OrmResultExt`). |
+| `veyrheim-cache` | RFC 9110 HTTP caching (strong SHA-256 `ETag`, `304`, `Cache-Control`, `Vary`, `Last-Modified` helpers, `Cache-Tags`) and IRI invalidation (`VarnishBanPurger`, `InMemoryCachePurger`). |
+| `veyrheim-test` | In-process `TestClient`, JSON-LD, Hydra, and JSON Schema assertions, plus `InMemoryStore` and `StaticFixtureProvider` fakes. |
+| `veyrheim-cli` | Project scaffolding, built-in hot-reload dev server, 3-tier app inspection, 13 `make:*` generators, SQL migrations, and OpenAPI 3.1 TypeScript SDK generation. |
 
-## Reference example layout ([`examples/bookstore`](https://github.com/Veyrheim/veyrheim/tree/main/examples/bookstore))
+## Workspace examples
 
-The reference bookstore organizes each resource as a **vertical slice** keeping the pure API
-contract at the root (`mod.rs`) and persistence and state logic in dedicated subfolders:
+The `examples/` directory contains four private (`publish = false`) example crates that exercise Veyrheim across all three supported SQL backends:
 
-```text
-examples/bookstore/src/
-├── author/
-│   ├── mod.rs           # Pure #[derive(ApiResource)] contract
-│   ├── entity/mod.rs    # ORM table model
-│   ├── mapper/mod.rs    # Exhaustive AuthorFilterable -> Column + Model -> Author
-│   ├── provider/        # item.rs, collection.rs
-│   └── processor/       # create.rs, update.rs, delete.rs
-├── book/                # Same vertical slice + subresource + custom discount op
-├── review/              # camelCase + Embedded<Book> + subresource
-├── status/mod.rs        # Zero-config read-only enum resource
-├── quote/               # Non-SQL in-memory provider + property-level security
-├── auth/mod.rs          # HS256 JWT Authenticator + TracingLifecycleHook
-└── landing.rs           # Editorial HTML landing page at GET / alongside /api
+- [`examples/bookstore`](https://github.com/Veyrheim/veyrheim/tree/main/examples/bookstore) is the multi-driver reference API. It loads `DATABASE_URL` from `.env`, runs an integration suite across file-backed SQLite, PostgreSQL, and MySQL, and pairs SeaORM resources with a non-SQL `FeaturedQuote` provider, JWT auth, and HTTP caching.
+- [`examples/sqlite`](https://github.com/Veyrheim/veyrheim/tree/main/examples/sqlite) is a single-driver SQLite API with SQLite SQL migrations (`TEXT` UUID columns) and `.env` configuration.
+- [`examples/postgres`](https://github.com/Veyrheim/veyrheim/tree/main/examples/postgres) is a single-driver PostgreSQL API with PostgreSQL SQL migrations (`UUID` columns) and `.env` configuration.
+- [`examples/mysql`](https://github.com/Veyrheim/veyrheim/tree/main/examples/mysql) is a single-driver MySQL API with MySQL SQL migrations (`BINARY(16)` UUID columns) and `.env` configuration.
+
+## Bookstore vertical-slice layout
+
+The reference [`examples/bookstore`](https://github.com/Veyrheim/veyrheim/tree/main/examples/bookstore) application groups each API resource into a vertical slice. The pure `#[derive(ApiResource)]` contract stays at `mod.rs` with zero persistence attributes, while dedicated submodules own entities, column mappers, providers, and processors.
+
+<Files>
+  <Folder name="examples/bookstore/src" defaultOpen>
+    <Folder name="author" defaultOpen>
+      <File name="mod.rs" />
+      <Folder name="entity">
+        <File name="mod.rs" />
+      </Folder>
+      <Folder name="mapper">
+        <File name="mod.rs" />
+      </Folder>
+      <Folder name="provider">
+        <File name="mod.rs" />
+        <File name="item.rs" />
+        <File name="collection.rs" />
+      </Folder>
+      <Folder name="processor">
+        <File name="mod.rs" />
+        <File name="create.rs" />
+        <File name="update.rs" />
+        <File name="delete.rs" />
+      </Folder>
+    </Folder>
+    <Folder name="book" defaultOpen>
+      <File name="mod.rs" />
+      <Folder name="entity">
+        <File name="mod.rs" />
+      </Folder>
+      <Folder name="mapper">
+        <File name="mod.rs" />
+      </Folder>
+      <Folder name="provider">
+        <File name="mod.rs" />
+        <File name="item.rs" />
+        <File name="collection.rs" />
+        <File name="author_books.rs" />
+      </Folder>
+      <Folder name="processor">
+        <File name="mod.rs" />
+        <File name="create.rs" />
+        <File name="update.rs" />
+        <File name="delete.rs" />
+        <File name="discount.rs" />
+      </Folder>
+    </Folder>
+    <Folder name="review">
+      <File name="mod.rs" />
+      <Folder name="entity">
+        <File name="mod.rs" />
+      </Folder>
+      <Folder name="mapper">
+        <File name="mod.rs" />
+      </Folder>
+      <Folder name="provider">
+        <File name="mod.rs" />
+        <File name="item.rs" />
+        <File name="collection.rs" />
+        <File name="book_reviews.rs" />
+      </Folder>
+      <Folder name="processor">
+        <File name="mod.rs" />
+        <File name="create.rs" />
+        <File name="delete.rs" />
+      </Folder>
+    </Folder>
+    <Folder name="quote">
+      <File name="mod.rs" />
+      <Folder name="provider">
+        <File name="mod.rs" />
+      </Folder>
+    </Folder>
+    <Folder name="status">
+      <File name="mod.rs" />
+    </Folder>
+    <Folder name="auth">
+      <File name="mod.rs" />
+    </Folder>
+    <File name="landing.rs" />
+    <File name="lib.rs" />
+    <File name="main.rs" />
+  </Folder>
+</Files>
+
+Each non-ORM slice in `examples/bookstore/src/` shows a distinct pattern:
+
+- `quote/` serves `FeaturedQuote` from a non-SQL in-memory provider and redacts `curated_by` with property-level security.
+- `status/mod.rs` exposes the `BookStatus` unit-variant enum as a read-only JSON-LD resource with zero provider boilerplate.
+- `auth/mod.rs` implements the HS256 `JwtAuthenticator` and `TracingLifecycleHook`.
+- `landing.rs` serves an HTML landing page at `GET /` alongside the JSON-LD API mounted under `App::prefix("/api")`.
+
+## Machine-readable docs for AI coding agents
+
+Both the documentation site and `veyrheim-cli` publish structured, plain-text formats so AI coding agents can read Veyrheim guides and inspect live applications without scraping HTML or stripping ANSI color codes.
+
+### Documentation site endpoints
+
+| Endpoint | Content |
+| --- | --- |
+| `/llms.txt` | Compact index listing every documentation page with its title, description, and Markdown URL. |
+| `/llms-full.txt` | Complete documentation site concatenated into one plain-Markdown document. |
+| `/llms.mdx/<path>.md` | Individual page rendered as processed Markdown, such as `/llms.mdx/docs/production/security.md`. |
+
+### Structured CLI introspection
+
+Pass `--format json` to inspection commands in `veyrheim-cli` to query compiled routes, resources, security rules, and container bindings as clean JSON with zero ANSI escape sequences.
+
+```bash title="Inspect a Veyrheim app as JSON" lineNumbers
+# List all mounted API routes and handlers as JSON
+veyrheim route:list --api-only --format json
+
+# Inspect resource metadata, security rules, and registered container state
+veyrheim debug:resource --format json
+veyrheim debug:security --format json
+veyrheim debug:state --format json
 ```
+
+## Next steps
+
+<Cards>
+  <Card title="Architecture Decision Records" href="/docs/architecture/adrs">
+    Read the seven accepted ADRs covering core traits, negotiation, validation, security, caching, and CLI design.
+  </Card>
+  <Card title="Project structure" href="/docs/project-structure">
+    Follow the recommended module layout when creating your own Veyrheim service.
+  </Card>
+  <Card title="CLI & code generation" href="/docs/tooling/cli-and-codegen">
+    Generate vertical slices with make:resource and inspect apps with AppManifest commands.
+  </Card>
+  <Card title="Benchmarks" href="/docs/tooling/benchmarks">
+    Review Criterion HTTP overhead numbers comparing Veyrheim with raw HTTP handlers.
+  </Card>
+</Cards>

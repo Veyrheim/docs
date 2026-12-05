@@ -1,0 +1,189 @@
+---
+title: Pagination
+description: Configure numbered, partial (no-count), and keyset cursor pagination with veyrheim-orm helpers and query-preserving hydra:view links.
+---
+
+Veyrheim supports numbered, partial (no-count), and keyset cursor pagination through a single `Page<R>` return type. Collection parameters are validated before your `CollectionProvider` runs, and every response emits query-preserving Hydra pagination links.
+
+## Configuring pagination on a resource
+
+Declare pagination settings inside `#[api(pagination(...))]` on your resource struct:
+
+```rust title="src/book/mod.rs" lineNumbers
+#[api(
+    short_name = "Book",
+    path = "/api/books",
+    pagination(
+        items_per_page = 30,
+        max_items_per_page = 100,
+        client_items_per_page = true,
+        client_partial = true,
+        cursor = true,
+    ),
+)]
+```
+
+Every option has a safe default verified at compile time:
+
+| Option | Default | Effect |
+| --- | --- | --- |
+| `items_per_page` | `30` | Default page size when the client omits `itemsPerPage`. Must be greater than `0`. |
+| `max_items_per_page` | `100` | Maximum page size permitted when `client_items_per_page` is `true`. Must be at least `items_per_page`. |
+| `client_items_per_page` | `false` | Allows clients to pass `?itemsPerPage=N`. Requests fail with `400 Bad Request` if disabled, `0`, or above `max_items_per_page`. |
+| `partial` | `false` | Enables partial (no-count) pagination by default for all requests to this resource. |
+| `client_partial` | `false` | Allows clients to toggle `?partial=true` or `?partial=false`. Requests fail with `400` when disabled. |
+| `cursor` | `false` | Allows keyset cursor pagination via `?cursor=<token>`. Requests fail with `400` when disabled or combined with `?page=`. |
+
+Passing `page=0` or a non-integer `page` or `itemsPerPage` also fails with `400 Bad Request` before your provider executes.
+
+## The three pagination modes
+
+Choose the mode that fits your table size and navigation requirements:
+
+| Mode | Query parameters | SQL queries (`veyrheim-orm`) | `hydra:totalItems` | `hydra:view` links |
+| --- | --- | --- | --- | --- |
+| **Numbered** | `?page=2&itemsPerPage=30` | `COUNT(*)` + `LIMIT`/`OFFSET` | Present | `hydra:first`, `hydra:last`, `hydra:previous`, `hydra:next` |
+| **Partial** | `?page=2&partial=true` | `LIMIT (N + 1) OFFSET ...` (no `COUNT(*)`) | Omitted | `hydra:previous`, `hydra:next` |
+| **Cursor** | `?cursor=<token>&itemsPerPage=30` | `WHERE col > token ORDER BY col ASC LIMIT (N + 1)` | Optional (`None` in `paginate_cursor`) | `hydra:previous`, `hydra:next` |
+
+## Numbered and partial pagination with `veyrheim-orm`
+
+Pass your filtered and ordered SeaORM `Select<E>` directly to `veyrheim::orm::paginate`:
+
+```rust title="src/book/provider/collection.rs" lineNumbers
+use sea_orm::{DatabaseConnection, EntityTrait};
+use veyrheim::orm::{OrmQueryExt, paginate};
+use veyrheim::{ApiError, CollectionContext, CollectionProvider, Page, provider};
+
+use crate::book::mapper::{book_column, to_book};
+use crate::book::{Book, entity};
+
+#[provider(db: DatabaseConnection)]
+impl CollectionProvider<Book> for BookCollectionProvider {
+    async fn provide(&self, ctx: &CollectionContext<Book>) -> Result<Page<Book>, ApiError> {
+        let query = entity::Entity::find()
+            .apply_filters(ctx.filters(), book_column)
+            .apply_order(ctx.order(), book_column);
+        paginate(query, ctx.pagination(), &self.db, to_book).await
+    }
+}
+```
+
+`paginate` inspects `ctx.pagination().is_partial()` automatically:
+
+- When `false`, it runs `COUNT(*)` and fetches `ctx.pagination().zero_based_page()`, returning `Page::numbered(...)`.
+- When `true`, it skips `COUNT(*)`, fetches `items_per_page + 1` rows with `OFFSET` to compute `has_next`, truncates the extra row, and returns `Page::partial(...)`.
+
+## Keyset cursor pagination
+
+When `cursor = true` is enabled on the resource, check `ctx.pagination().cursor().is_some()` and delegate to `veyrheim::orm::paginate_cursor`:
+
+```rust title="src/book/provider/collection.rs" lineNumbers
+use sea_orm::{DatabaseConnection, EntityTrait, JoinType, QuerySelect, RelationTrait};
+use veyrheim::orm::{OrmQueryExt, paginate, paginate_cursor};
+use veyrheim::{ApiError, CollectionContext, CollectionProvider, Page, provider};
+
+use crate::book::mapper::{book_column, to_book};
+use crate::book::{Book, entity};
+
+#[provider(db: DatabaseConnection)]
+impl CollectionProvider<Book> for BookCollectionProvider {
+    async fn provide(&self, ctx: &CollectionContext<Book>) -> Result<Page<Book>, ApiError> {
+        let mut query = entity::Entity::find();
+        if ctx.filters().author_name.is_some() {
+            query = query.join(JoinType::InnerJoin, entity::Relation::Author.def());
+        }
+        query = query.apply_filters(ctx.filters(), book_column);
+
+        if ctx.pagination().cursor().is_some() {
+            return paginate_cursor(
+                query,
+                entity::Column::Id,
+                ctx.pagination(),
+                &self.db,
+                |model| model.id,
+                to_book,
+            )
+            .await;
+        }
+
+        query = query.apply_order(ctx.order(), book_column);
+        paginate(query, ctx.pagination(), &self.db, to_book).await
+    }
+}
+```
+
+`paginate_cursor` parses the incoming cursor token using `ResourceId::parse_id` (`400 Bad Request` on malformed cursors), filters `cursor_column > key`, sorts ascending by `cursor_column`, fetches `items_per_page + 1` rows without `OFFSET` or `COUNT(*)`, and sets `next_cursor` to the final returned row's key string when more rows remain.
+
+<Callout title="Time-ordered UUID v7 primary keys" type="info">
+Because `veyrheim make:resource` and `veyrheim make:entity` generate UUID v7 primary keys (`Uuid::now_v7()`), `entity::Column::Id` is already monotonically ordered by creation time and works directly as the cursor column with no extra sequence column.
+</Callout>
+
+## Manual pagination in non-SQL providers
+
+In-memory, HTTP, or file-backed providers construct `Page<R>` directly from `ctx.pagination()` methods (`page()`, `zero_based_page()`, `items_per_page()`, `offset()`, `is_partial()`, and `cursor()`):
+
+```rust title="src/quote/provider/mod.rs" lineNumbers
+let all = sample_quotes();
+let total = all.len() as u64;
+let offset = usize::try_from(ctx.pagination().offset()).unwrap_or(usize::MAX);
+let limit = usize::try_from(ctx.pagination().items_per_page()).unwrap_or(0);
+let items = all.into_iter().skip(offset).take(limit).collect();
+
+Ok(Page::numbered(
+    items,
+    ctx.pagination().page(),
+    ctx.pagination().items_per_page(),
+    total,
+))
+```
+
+Use `Page::partial(items, page, items_per_page, has_next)` or `Page::cursor(items, items_per_page, next_cursor, prev_cursor, total_items)` for partial and cursor feeds.
+
+## Hydra collection and view responses
+
+When a collection spans more than one page, Veyrheim emits a `hydra:view` object of type `hydra:PartialCollectionView` and preserves every active filter, sort, and `itemsPerPage` query parameter on every navigation link:
+
+```json title="GET /api/books?title=dune&itemsPerPage=1&page=2"
+{
+  "@context": "/api/contexts/Book",
+  "@id": "/api/books",
+  "@type": "hydra:Collection",
+  "hydra:totalItems": 3,
+  "hydra:member": [
+    {
+      "@id": "/api/books/01950f4b-8a2c-7d1e-9b3a-4c5d6e7f8a91",
+      "@type": "https://schema.org/Book",
+      "id": "01950f4b-8a2c-7d1e-9b3a-4c5d6e7f8a91",
+      "title": "Dune Messiah"
+    }
+  ],
+  "hydra:view": {
+    "@id": "/api/books?title=dune&itemsPerPage=1&page=2",
+    "@type": "hydra:PartialCollectionView",
+    "hydra:first": "/api/books?title=dune&itemsPerPage=1&page=1",
+    "hydra:last": "/api/books?title=dune&itemsPerPage=1&page=3",
+    "hydra:previous": "/api/books?title=dune&itemsPerPage=1&page=1",
+    "hydra:next": "/api/books?title=dune&itemsPerPage=1&page=3"
+  }
+}
+```
+
+When all matching items fit on the first page (or when cursor pagination has neither a previous nor a next cursor), Veyrheim omits `hydra:view` to keep small collection responses compact.
+
+## Next steps
+
+<Cards>
+  <Card title="Filters and sorting" href="/docs/data/filters-and-sorting">
+    Combine pagination with typed query filters and exhaustive column sorting.
+  </Card>
+  <Card title="JSON-LD and Hydra" href="/docs/hypermedia/jsonld-and-hydra">
+    Learn about hydra:Collection, hydra:search IRI templates, and Hydra Entrypoints.
+  </Card>
+  <Card title="Providers and processors" href="/docs/core/providers-and-processors">
+    Review CollectionProvider signatures and startup dependency injection.
+  </Card>
+  <Card title="Benchmarks" href="/docs/tooling/benchmarks">
+    Measure collection serialization and HTTP pipeline overhead with Criterion.
+  </Card>
+</Cards>
