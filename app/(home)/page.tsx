@@ -1,197 +1,304 @@
 import Link from 'next/link';
-import { VeyrheimMark } from '@/components/brand-mark';
+import { BenchmarkGrid } from '@/components/landing/benchmark-grid';
+import { CliCommandBar } from '@/components/landing/cli-command-bar';
+import { CodeWindow, renderHighlightedCode } from '@/components/landing/code-window';
+import { FaqAccordion } from '@/components/landing/faq-accordion';
+import {
+  HeroContractPreview,
+  type RenderedHeroTab,
+} from '@/components/landing/hero-contract-preview';
+import { LandingFooter } from '@/components/landing/landing-footer';
+import { ProjectTree } from '@/components/landing/project-tree';
+import { SectionRail } from '@/components/landing/section-rail';
+import {
+  BENCHMARK_METRICS,
+  CAPABILITY_GROUPS,
+  FAQ_ITEMS,
+  HERO_CLI_COMMAND,
+  HERO_PREVIEW_TABS,
+  NAV_SECTIONS,
+  PROJECT_SLICE_ENTRIES,
+  SHOWCASE_BANDS,
+} from '@/lib/landing-data';
 
-const GUIDE_SECTIONS = [
-  {
-    index: '01',
-    title: 'Quickstart',
-    href: '/docs/quickstart',
-    description:
-      'Declare a resource contract, write explicit providers and processors, and launch the seeded Bookstore API.',
-  },
-  {
-    index: '02',
-    title: 'Filters, relations & validation',
-    href: '/docs/guides/data-layer',
-    description:
-      'Exhaustive Filterable column enums, Iri and Embedded relations, subresources, validation groups, and pagination modes.',
-  },
-  {
-    index: '03',
-    title: 'Hydra, OpenAPI & documentation UIs',
-    href: '/docs/guides/hydra-and-docs',
-    description:
-      'Automatic Hydra Entrypoint, /contexts/*, /docs.jsonld, OpenAPI 3.1, JSON Schema Draft 2020-12, Swagger UI, ReDoc, and Scalar.',
-  },
-  {
-    index: '04',
-    title: 'Security, hooks & custom operations',
-    href: '/docs/guides/extensibility-and-security',
-    description:
-      'Compile-time security expressions, voters, JWT authenticators, lifecycle hooks, decorators, enum resources, and async queues.',
-  },
-  {
-    index: '05',
-    title: 'HTTP caching & cache invalidation',
-    href: '/docs/guides/caching',
-    description:
-      'Strong SHA-256 ETags, 304 Not Modified, Cache-Control, Vary, Cache-Tags, and IRI-based HTTP BAN purging.',
-  },
-  {
-    index: '06',
-    title: 'Testing, CLI & benchmarks',
-    href: '/docs/tooling/testing',
-    description:
-      'In-process TestClient with schema assertions, veyrheim new / make:resource / generate:ts, and Criterion HTTP benchmarks.',
-  },
-];
+export default async function HomePage() {
+  const renderedHeroTabs: RenderedHeroTab[] = await Promise.all(
+    HERO_PREVIEW_TABS.map(async (tab) => ({
+      id: tab.id,
+      label: tab.label,
+      filename: tab.filename,
+      badge: tab.badge,
+      code: tab.code,
+      content: await renderHighlightedCode(tab.code, tab.lang),
+    })),
+  );
 
-export default function HomePage() {
   return (
-    <main className="w-full max-w-[1120px] mx-auto px-6 py-14 md:py-22">
-      <section className="grid grid-cols-1 lg:grid-cols-[1.05fr_1.1fr] gap-12 lg:gap-14 items-start">
-        <div className="pt-1 max-w-[52ch]">
-          <div className="inline-flex items-center gap-2 px-2.5 py-1 rounded-[4px] border border-fd-border bg-fd-card text-xs font-mono tracking-[0.05em] uppercase text-fd-muted-foreground mb-6">
-            <VeyrheimMark size={14} />
-            <span>Rust · JSON-LD &amp; Hydra</span>
+    <div className="min-h-screen bg-fd-background text-fd-foreground">
+      <main className="mx-auto max-w-[1280px] lg:border-x lg:border-fd-border">
+        <section className="px-6 py-14 sm:py-18 lg:px-10 lg:py-20">
+          <div className="grid grid-cols-1 items-start gap-10 lg:grid-cols-[minmax(0,1fr)_minmax(0,1.2fr)] lg:gap-12">
+            <div className="max-w-[52ch]">
+              <h1 className="text-4xl font-bold leading-[1.08] tracking-[-0.03em] text-fd-foreground sm:text-5xl lg:text-[3.25rem]">
+                Compile-time JSON-LD and Hydra APIs for Rust.
+              </h1>
+
+              <p className="mt-5 text-base leading-[1.68] text-fd-muted-foreground sm:text-[1.0625rem]">
+                Veyrheim compiles pure Rust resource contracts into HTTP pipelines, Hydra
+                hypermedia responses, OpenAPI 3.1 schemas, and HTTP-cached endpoints with zero
+                persistence attributes on your resources.
+              </p>
+
+              <div className="mt-7 flex flex-wrap gap-3">
+                <Link
+                  href="/docs/quickstart"
+                  className="inline-flex h-11 items-center justify-center rounded-[4px] bg-[var(--vh-cta-bg)] px-5 text-sm font-semibold text-[var(--vh-cta-ink)] transition-colors hover:bg-[var(--vh-cta-hover)] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-fd-ring motion-reduce:transition-none"
+                >
+                  Start quickstart
+                </Link>
+                <Link
+                  href="/docs"
+                  className="inline-flex h-11 items-center justify-center rounded-[4px] border border-fd-border bg-fd-card px-5 text-sm font-medium text-fd-foreground transition-colors hover:border-[var(--vh-bronze-500)] hover:text-fd-primary focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-fd-ring motion-reduce:transition-none"
+                >
+                  Read the documentation
+                </Link>
+              </div>
+
+              <CliCommandBar command={HERO_CLI_COMMAND} />
+
+              <dl className="mt-8 grid grid-cols-3 gap-4 border-t border-fd-border pt-6 text-xs sm:text-sm tabular-nums">
+                <div>
+                  <dt className="text-fd-muted-foreground">MSRV</dt>
+                  <dd className="mt-0.5 font-semibold text-fd-foreground">Rust 1.94</dd>
+                </div>
+                <div>
+                  <dt className="text-fd-muted-foreground">Wire format</dt>
+                  <dd className="mt-0.5 font-semibold text-fd-foreground">JSON-LD &amp; Hydra</dd>
+                </div>
+                <div>
+                  <dt className="text-fd-muted-foreground">Overhead</dt>
+                  <dd className="mt-0.5 font-semibold text-fd-foreground">&lt;1 µs vs raw router</dd>
+                </div>
+              </dl>
+            </div>
+
+            <div className="min-w-0">
+              <HeroContractPreview tabs={renderedHeroTabs} />
+            </div>
           </div>
+        </section>
 
-          <h1 className="text-4xl sm:text-5xl lg:text-[3.25rem] font-bold leading-[1.08] tracking-[-0.03em] text-fd-foreground">
-            Compile-time JSON-LD and Hydra APIs for Rust.
-          </h1>
+        <div className="border-t border-fd-border xl:grid xl:grid-cols-[216px_minmax(0,1fr)]">
+          <SectionRail sections={NAV_SECTIONS} />
 
-          <p className="mt-6 text-base sm:text-[1.0625rem] leading-[1.68] text-fd-muted-foreground">
-            Veyrheim turns pure Rust resource contracts into HTTP pipelines, Hydra hypermedia
-            responses, OpenAPI 3.1 docs, and HTTP-cached endpoints with zero ORM attributes on your
-            resources.
-          </p>
+          <div className="min-w-0 divide-y divide-fd-border">
+            <section id="framework" className="scroll-mt-20 px-6 py-14 lg:px-10 lg:py-16">
+              <div className="max-w-[60ch]">
+                <h2 className="text-2xl font-semibold tracking-[-0.02em] text-fd-foreground sm:text-[1.75rem]">
+                  Everything wired from one contract.
+                </h2>
+                <p className="mt-2.5 text-[15px] leading-relaxed text-fd-muted-foreground">
+                  Explore the 10-crate workspace by concern. Every subsystem shares the same
+                  compile-time resource metadata.
+                </p>
+              </div>
 
-          <div className="mt-8 flex flex-wrap gap-3">
-            <Link
-              href="/docs"
-              className="inline-flex items-center justify-center h-11 px-5 rounded-[4px] bg-[var(--vh-cta-bg)] text-[var(--vh-cta-ink)] text-sm font-semibold hover:bg-[var(--vh-cta-hover)] transition-colors"
-            >
-              Read the documentation
-            </Link>
-            <Link
-              href="/docs/quickstart"
-              className="inline-flex items-center justify-center h-11 px-5 rounded-[4px] border border-fd-border bg-fd-card text-fd-foreground text-sm font-medium hover:border-[var(--vh-bronze-500)] hover:text-fd-primary transition-colors"
-            >
-              Start quickstart
-            </Link>
-          </div>
+              <div className="mt-10 divide-y divide-fd-border border-t border-fd-border">
+                {CAPABILITY_GROUPS.map((group) => (
+                  <div
+                    key={group.category}
+                    className="grid grid-cols-1 gap-6 py-8 lg:grid-cols-[minmax(0,1fr)_minmax(0,3fr)] lg:gap-10"
+                  >
+                    <h3 className="text-sm font-semibold text-fd-foreground">{group.category}</h3>
+                    <div className="grid grid-cols-1 gap-x-8 gap-y-6 sm:grid-cols-2">
+                      {group.items.map((item) => (
+                        <Link
+                          key={item.href}
+                          href={item.href}
+                          className="group block focus-visible:outline-2 focus-visible:outline-offset-4 focus-visible:outline-fd-ring"
+                        >
+                          <span className="text-[15px] font-semibold text-fd-foreground transition-colors group-hover:text-fd-primary motion-reduce:transition-none">
+                            {item.title}
+                          </span>
+                          <p className="mt-1 text-sm leading-relaxed text-fd-muted-foreground">
+                            {item.description}
+                          </p>
+                        </Link>
+                      ))}
+                    </div>
+                  </div>
+                ))}
+              </div>
+            </section>
 
-          <div className="mt-10 pt-6 border-t border-fd-border flex flex-wrap gap-x-8 gap-y-2 text-sm text-fd-muted-foreground tabular-nums">
-            <span>
-              <strong className="font-semibold text-fd-foreground">MSRV</strong> Rust 1.94
-            </span>
-            <span>
-              <strong className="font-semibold text-fd-foreground">Wire format</strong> JSON-LD &amp;
-              Hydra
-            </span>
-            <span>
-              <strong className="font-semibold text-fd-foreground">Overhead</strong> &lt;1 µs vs raw
-              HTTP router
-            </span>
+            {SHOWCASE_BANDS.map((band) => (
+              <section key={band.id} id={band.id} className="scroll-mt-20 px-6 py-14 lg:px-10 lg:py-16">
+                <div className="max-w-[62ch]">
+                  <h2 className="text-2xl font-semibold tracking-[-0.02em] text-fd-foreground sm:text-[1.75rem]">
+                    {band.title}
+                  </h2>
+                  <p className="mt-2.5 text-[15px] leading-relaxed text-fd-muted-foreground">
+                    {band.lead}
+                  </p>
+                </div>
+
+                <div className="mt-10 divide-y divide-fd-border border-t border-fd-border">
+                  {band.items.map((item) => (
+                    <div
+                      key={item.title}
+                      className="grid grid-cols-1 items-start gap-8 py-9 xl:grid-cols-[minmax(0,1fr)_minmax(0,1.75fr)] xl:gap-10"
+                    >
+                      <div className="max-w-[44ch]">
+                        <h3 className="text-lg font-semibold tracking-[-0.015em] text-fd-foreground">
+                          {item.title}
+                        </h3>
+                        <p className="mt-2.5 text-sm leading-relaxed text-fd-muted-foreground">
+                          {item.description}
+                        </p>
+                        <Link
+                          href={item.href}
+                          className="mt-4 inline-flex items-center text-sm font-medium text-fd-primary underline-offset-4 hover:underline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-fd-ring"
+                        >
+                          {item.linkLabel}
+                        </Link>
+                      </div>
+
+                      <div className="min-w-0">
+                        <CodeWindow
+                          filename={item.filename}
+                          badge={item.badge}
+                          lang={item.lang}
+                          code={item.code}
+                        />
+                      </div>
+                    </div>
+                  ))}
+                </div>
+              </section>
+            ))}
+
+            <section id="tooling" className="scroll-mt-20 px-6 py-14 lg:px-10 lg:py-16">
+              <div className="grid grid-cols-1 items-start gap-10 xl:grid-cols-[minmax(0,1fr)_minmax(0,1.35fr)]">
+                <div className="max-w-[48ch]">
+                  <h2 className="text-2xl font-semibold tracking-[-0.02em] text-fd-foreground sm:text-[1.75rem]">
+                    Built for vertical slices and coding agents.
+                  </h2>
+                  <p className="mt-3 text-[15px] leading-relaxed text-fd-muted-foreground">
+                    The veyrheim CLI ships 41 commands covering project scaffolding, 13 make:*
+                    generators, database migrations, TypeScript SDK generation, and machine-readable
+                    inspection commands such as veyrheim route:list --format json.
+                  </p>
+                  <p className="mt-3 text-[15px] leading-relaxed text-fd-muted-foreground">
+                    Every resource lives in one vertical folder, and this documentation site serves
+                    static /llms.txt and /llms-full.txt endpoints so editors and coding agents can
+                    read exact framework APIs without scraping HTML.
+                  </p>
+                  <div className="mt-6 flex flex-wrap gap-5 text-sm font-medium">
+                    <Link
+                      href="/docs/tooling/cli-and-codegen"
+                      className="text-fd-primary underline-offset-4 hover:underline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-fd-ring"
+                    >
+                      Explore CLI and codegen
+                    </Link>
+                    <Link
+                      href="/docs/project-structure"
+                      className="text-fd-primary underline-offset-4 hover:underline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-fd-ring"
+                    >
+                      Read project structure
+                    </Link>
+                  </div>
+                </div>
+
+                <div className="min-w-0">
+                  <ProjectTree entries={PROJECT_SLICE_ENTRIES} />
+                </div>
+              </div>
+            </section>
+
+            <section id="benchmarks" className="scroll-mt-20 px-6 py-14 lg:px-10 lg:py-16">
+              <div className="max-w-[62ch]">
+                <h2 className="text-2xl font-semibold tracking-[-0.02em] text-fd-foreground sm:text-[1.75rem]">
+                  Near-zero framework overhead.
+                </h2>
+                <p className="mt-2.5 text-[15px] leading-relaxed text-fd-muted-foreground">
+                  Static resource metadata and compile-time DTO generation keep request handling
+                  within a microsecond of a hand-written HTTP router.
+                </p>
+              </div>
+
+              <div className="mt-8">
+                <BenchmarkGrid metrics={BENCHMARK_METRICS} />
+              </div>
+
+              <div className="mt-6 flex flex-col justify-between gap-3 border-t border-fd-border pt-5 text-xs text-fd-muted-foreground sm:flex-row sm:items-center">
+                <p>
+                  Measured with make bench (veyrheim-http/benches/http_overhead.rs) on Apple
+                  Silicon, rustc 1.100.1, release bench profile, in-memory store.
+                </p>
+                <Link
+                  href="/docs/tooling/benchmarks"
+                  className="shrink-0 font-medium text-fd-primary underline-offset-4 hover:underline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-fd-ring"
+                >
+                  Full benchmark methodology
+                </Link>
+              </div>
+            </section>
+
+            <section id="faq" className="scroll-mt-20 px-6 py-14 lg:px-10 lg:py-16">
+              <div className="grid grid-cols-1 gap-8 xl:grid-cols-[minmax(0,1fr)_minmax(0,2fr)] xl:gap-12">
+                <div>
+                  <h2 className="text-2xl font-semibold tracking-[-0.02em] text-fd-foreground sm:text-[1.75rem]">
+                    Frequently asked questions.
+                  </h2>
+                  <p className="mt-2.5 text-sm leading-relaxed text-fd-muted-foreground">
+                    Architectural decisions and constraints documented in{' '}
+                    <Link
+                      href="/docs/architecture/adrs"
+                      className="font-medium text-fd-primary underline-offset-4 hover:underline"
+                    >
+                      the ADR log
+                    </Link>
+                    .
+                  </p>
+                </div>
+
+                <div>
+                  <FaqAccordion items={FAQ_ITEMS} />
+                </div>
+              </div>
+            </section>
+
+            <section className="px-6 py-14 lg:px-10 lg:py-16">
+              <div className="flex flex-col justify-between gap-6 sm:flex-row sm:items-center">
+                <div className="max-w-[54ch]">
+                  <h2 className="text-2xl font-semibold tracking-[-0.02em] text-fd-foreground">
+                    Build your first contract-first Rust API.
+                  </h2>
+                  <p className="mt-2 text-sm leading-relaxed text-fd-muted-foreground">
+                    Install the CLI or add the veyrheim crate to an existing Cargo workspace.
+                  </p>
+                </div>
+                <div className="flex flex-wrap gap-3">
+                  <Link
+                    href="/docs/installation"
+                    className="inline-flex h-11 items-center justify-center rounded-[4px] bg-[var(--vh-cta-bg)] px-5 text-sm font-semibold text-[var(--vh-cta-ink)] transition-colors hover:bg-[var(--vh-cta-hover)] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-fd-ring motion-reduce:transition-none"
+                  >
+                    Install Veyrheim
+                  </Link>
+                  <Link
+                    href="/docs/quickstart"
+                    className="inline-flex h-11 items-center justify-center rounded-[4px] border border-fd-border bg-fd-card px-5 text-sm font-medium text-fd-foreground transition-colors hover:border-[var(--vh-bronze-500)] hover:text-fd-primary focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-fd-ring motion-reduce:transition-none"
+                  >
+                    Run the quickstart
+                  </Link>
+                </div>
+              </div>
+            </section>
           </div>
         </div>
+      </main>
 
-        {/* Carved Basalt Code Monolith */}
-        <div className="rounded-[4px] bg-[#15202B] border border-[#273849] border-t-[3px] border-t-[#C8923E] text-[#DCE6F2] overflow-hidden shadow-[0_18px_40px_-18px_rgba(9,15,22,0.42)]">
-          <div className="flex items-center justify-between px-5 py-3 border-b border-[#273849] bg-[#111A24] text-xs font-mono text-[#A3B6C9]">
-            <span className="text-[#F4F6F9]">src/book/mod.rs</span>
-            <span>Pure API contract</span>
-          </div>
-          <pre className="p-5 overflow-x-auto text-[12.5px] leading-[1.65] font-mono">
-            <code>
-              <span className="text-[#DFA852]">
-                #[derive(ApiResource, garde::Validate, Default, Clone, Debug)]
-              </span>
-              {'\n'}
-              <span className="text-[#DFA852]">#[api(</span>
-              {'\n'}
-              {'    '}short_name = <span className="text-[#8FD4B0]">&quot;Book&quot;</span>,{'\n'}
-              {'    '}path = <span className="text-[#8FD4B0]">&quot;/api/books&quot;</span>,{'\n'}
-              {'    '}types = [<span className="text-[#8FD4B0]">&quot;https://schema.org/Book&quot;</span>],{'\n'}
-              {'    '}cache(etag, max_age = 30, shared_max_age = 120),{'\n'}
-              {'    '}operations({'\n'}
-              {'        '}get(provider = <span className="text-[#F4E3C1]">BookItemProvider</span>),{'\n'}
-              {'        '}get_collection(provider ={' '}
-              <span className="text-[#F4E3C1]">BookCollectionProvider</span>),{'\n'}
-              {'        '}post(processor = <span className="text-[#F4E3C1]">CreateBookProcessor</span>),{'\n'}
-              {'        '}patch(provider = <span className="text-[#F4E3C1]">BookItemProvider</span>,
-              processor = <span className="text-[#F4E3C1]">UpdateBookProcessor</span>),{'\n'}
-              {'        '}delete(provider = <span className="text-[#F4E3C1]">BookItemProvider</span>,
-              processor = <span className="text-[#F4E3C1]">DeleteBookProcessor</span>),{'\n'}
-              {'    '}),{'\n'}
-              <span className="text-[#DFA852]">)]</span>
-              {'\n'}
-              <span className="text-[#8AC4FF]">pub struct</span>{' '}
-              <span className="text-[#F4E3C1]">Book</span> {'{\n'}
-              {'    '}
-              <span className="text-[#DFA852]">#[api(read, identifier)]</span>
-              {'\n'}
-              {'    '}
-              <span className="text-[#8AC4FF]">pub</span> id: <span className="text-[#F4E3C1]">Uuid</span>,
-              {'\n'}
-              {'    '}
-              <span className="text-[#DFA852]">
-                #[api(read, write, filter(search = &quot;partial&quot;), sortable)]
-              </span>
-              {'\n'}
-              {'    '}
-              <span className="text-[#8AC4FF]">pub</span> title:{' '}
-              <span className="text-[#F4E3C1]">String</span>,{'\n'}
-              {'    '}
-              <span className="text-[#DFA852]">#[api(read, write, filter(exact))]</span>
-              {'\n'}
-              {'    '}
-              <span className="text-[#8AC4FF]">pub</span> author:{' '}
-              <span className="text-[#F4E3C1]">Iri</span>&lt;
-              <span className="text-[#F4E3C1]">Author</span>&gt;,{'\n'}
-              {'}'}
-            </code>
-          </pre>
-        </div>
-      </section>
-
-      {/* Carved Bronze Horizon Divider */}
-      <div className="my-16 flex items-center justify-center gap-4" aria-hidden="true">
-        <span className="h-px flex-1 max-w-[120px] bg-fd-border" />
-        <span className="w-2.5 h-2.5 rotate-45 border-[1.5px] border-[var(--vh-bronze-500)] dark:border-[var(--vh-bronze-400)]" />
-        <span className="h-px flex-1 max-w-[120px] bg-fd-border" />
-      </div>
-
-      <section>
-        <div className="flex flex-col md:flex-row md:items-baseline justify-between gap-3 mb-8">
-          <h2 className="text-2xl sm:text-[1.85rem] font-semibold tracking-[-0.02em] text-fd-foreground">
-            Explore the framework
-          </h2>
-          <p className="text-sm sm:text-base text-fd-muted-foreground">
-            Full documentation, architecture decision records, and workspace guides.
-          </p>
-        </div>
-
-        <div className="grid grid-cols-1 md:grid-cols-2 gap-x-12">
-          {GUIDE_SECTIONS.map((item) => (
-            <Link
-              key={item.href}
-              href={item.href}
-              className="group py-5 border-t border-fd-border hover:border-[var(--vh-bronze-500)] transition-colors flex flex-col gap-1.5"
-            >
-              <span className="flex items-baseline gap-2.5">
-                <span className="font-mono text-xs font-medium text-fd-primary">{item.index}</span>
-                <span className="text-lg font-semibold tracking-[-0.015em] text-fd-foreground group-hover:text-fd-primary transition-colors">
-                  {item.title}
-                </span>
-              </span>
-              <span className="text-sm leading-relaxed text-fd-muted-foreground pl-7">
-                {item.description}
-              </span>
-            </Link>
-          ))}
-        </div>
-      </section>
-    </main>
+      <LandingFooter />
+    </div>
   );
 }
