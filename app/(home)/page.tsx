@@ -184,9 +184,10 @@ export default async function HomePage() {
                     Built for vertical slices and coding agents.
                   </h2>
                   <p className="mt-3 text-[15px] leading-relaxed text-fd-muted-foreground">
-                    The veyrheim CLI ships 41 commands covering project scaffolding, 13 make:*
-                    generators, database migrations, TypeScript SDK generation, and machine-readable
-                    inspection commands such as veyrheim route:list --format json.
+                    The veyrheim CLI ships 41 commands with prefix abbreviations, 13 interactive
+                    make:* generators with in-place updates and diff previews, SQL migrations,
+                    TypeScript SDK generation, and machine-readable inspection commands such as
+                    veyrheim route:list --format json.
                   </p>
                   <p className="mt-3 text-[15px] leading-relaxed text-fd-muted-foreground">
                     Every resource lives in one vertical folder, and this documentation site serves

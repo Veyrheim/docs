@@ -76,7 +76,7 @@ export interface FaqItem {
   readonly answer: string;
 }
 
-export const HERO_CLI_COMMAND = 'veyrheim new acme-api --resource Book --db sqlite';
+export const HERO_CLI_COMMAND = 'veyrheim new acme-api';
 
 export const NAV_SECTIONS: readonly NavSection[] = [
   { id: 'framework', label: 'Framework' },
@@ -687,7 +687,7 @@ let app = App::new()
         lang: 'rust',
         code: `#[tokio::test]
 async fn creates_and_fetches_a_book() {
-    let db = bookstore::setup_database("sqlite::memory:").await.unwrap();
+    let db = bookstore::setup_database("sqlite://target/test_books.sqlite?mode=rwc").await.unwrap();
     let app = bookstore::build_app(&db).unwrap();
     let client = TestClient::from_app(app);
 
@@ -720,8 +720,9 @@ export const PROJECT_SLICE_ENTRIES: readonly ProjectTreeEntry[] = [
   { path: 'mapper/', note: 'Exhaustive Filterable column mapping', depth: 2, kind: 'dir' },
   { path: 'provider/', note: 'Item & collection read providers', depth: 2, kind: 'dir' },
   { path: 'processor/', note: 'Create, update & delete processors', depth: 2, kind: 'dir' },
-  { path: 'migrations/', note: 'SQLite / Postgres schema migrations', depth: 1, kind: 'dir' },
-  { path: '0001_create_books.sql', note: 'Initial SQL migration from veyrheim new', depth: 2, kind: 'file' },
+  { path: 'migrations/', note: 'SQLite, PostgreSQL, and MySQL SQL migrations', depth: 1, kind: 'dir' },
+  { path: '0001_create_books.sql', note: 'SQL migration from veyrheim migrations:diff', depth: 2, kind: 'file' },
+  { path: 'compose.yaml', note: 'Optional PostgreSQL 17 or MySQL 8.4 container', depth: 1, kind: 'file' },
   { path: 'tests/api_test.rs', note: 'In-process TestClient suite', depth: 1, kind: 'file' },
   { path: 'veyrheim.dev/llms.txt', note: 'Static agent-ready docs index', depth: 0, kind: 'external' },
 ];
