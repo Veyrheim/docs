@@ -20,10 +20,10 @@ Once the custom domain is active, the site will serve the same installer at `htt
 The installer checks the archive against `SHA256SUMS.txt` and places `veyrheim` in `$HOME/.local/bin`. Set `VEYRHEIM_INSTALL_DIR` to change the target directory. To install a pinned release tag, set `VEYRHEIM_VERSION` or pass the tag as a script argument:
 
 ```bash title="Install a pinned CLI release" lineNumbers
-curl -fsSL https://veyrheim.vercel.app/install.sh | VEYRHEIM_VERSION=cli-v0.1.0 sh
+curl -fsSL https://veyrheim.vercel.app/install.sh | VEYRHEIM_VERSION=cli-v0.2.0 sh
 
 # Or pass the release tag as a script argument
-curl -fsSL https://veyrheim.vercel.app/install.sh | sh -s -- cli-v0.1.0
+curl -fsSL https://veyrheim.vercel.app/install.sh | sh -s -- cli-v0.2.0
 ```
 
 On Windows, download the `x86_64-pc-windows-msvc` ZIP archive from [GitHub Releases](https://github.com/Veyrheim/veyrheim/releases) and extract `veyrheim.exe` into a directory on your `PATH`.
@@ -51,7 +51,7 @@ Every namespaced command uses colon syntax such as `route:list`, `make:resource`
 Commands with optional arguments prompt you interactively when stdin and stdout are attached to a terminal. Pass the global `-n` or `--no-interaction` flag in scripts and CI to skip all prompts and use defaults, or fail when required values are missing:
 
 ```bash
-veyrheim -n new acme-api --resource Product --db sqlite
+veyrheim -n new acme-api --db sqlite
 ```
 
 ## Project lifecycle
@@ -60,30 +60,30 @@ Use `new`, `serve`, `build`, and `start` to create, run, compile, and launch a V
 
 ### `veyrheim new`
 
-`veyrheim new` creates a project with a starter resource, an HTTP server binary wired with `BuiltApp::handle_cli_hook()`, OpenAPI 3.1, Swagger UI (`/docs`), ReDoc (`/redoc`), Scalar (`/scalar`), `.env`, `.env.example`, and a `veyrheim-test` integration test.
+`veyrheim new` creates a project wired with `BuiltApp::handle_cli_hook()`, OpenAPI 3.1, Swagger UI (`/docs`), ReDoc (`/redoc`), Scalar (`/scalar`), `.env`, `.env.example`, and a `veyrheim-test` integration test. By default, it creates an empty API with `migrations/.gitkeep` and `seeds/.gitkeep` ready for `veyrheim make:resource`.
 
-Run `veyrheim new` without arguments in a terminal to use the interactive wizard for the project name, starter resource, database backend, and default HTTP port. Pass flags directly to skip prompts:
+Run `veyrheim new` without arguments in a terminal to use the interactive wizard for the project name, database backend (`sqlite`, `postgres`, or `mysql`), and default HTTP port. The wizard does not prompt for a starter resource. Pass flags directly to skip prompts:
 
-```bash title="Scaffold a new project" lineNumbers
-# SQLite starter project (default backend) with SeaORM, .env, and initial SQL migration
-veyrheim new acme-api --resource Product
+```bash title="Create a new project" lineNumbers
+# SQLite project (default backend) with SeaORM, .env, and .env.example
+veyrheim new acme-api
 
-# PostgreSQL starter project
-veyrheim new acme-api --resource Product --db postgres --port 4000
+# PostgreSQL project with a matching compose.yaml (postgres:17)
+veyrheim new acme-api --db postgres --port 4000
 
-# MySQL starter project
-veyrheim new acme-api --resource Product --db mysql --port 4000
+# MySQL project with a matching compose.yaml (mysql:8.4)
+veyrheim new acme-api --db mysql
 ```
 
 `veyrheim new` accepts these options:
 
 - `--dir <path>` sets the target folder. Defaults to `./<kebab-name>`.
-- `--resource <Name>` sets the starter resource name. Defaults to `Item`.
 - `--db <backend>` selects the database backend (`sqlite`, `postgres`, or `mysql`). Defaults to `sqlite`.
 - `--port <port>` sets the default HTTP port in `src/main.rs` and `.env`. Defaults to `3000`.
+- `--resource <Name>` optionally generates a starter resource slice and initial SQL migration. Omitted by default.
 - `--force` overwrites existing files.
 
-Every generated project includes `dotenvy` and `sea-orm` with the matching SQLx driver (`sqlx-sqlite`, `sqlx-postgres`, or `sqlx-mysql`). It writes `DATABASE_URL` into `.env` and `.env.example`, creates `migrations/0001_create_<plural_resource>.sql` with dialect-specific UUID primary keys (`TEXT` on SQLite, `UUID` on PostgreSQL, `BINARY(16)` on MySQL), creates `seeds/.gitkeep`, and generates a `tests/api_test.rs` suite that connects to a temporary `.sqlite` file on SQLite or `TEST_DATABASE_URL` and `DATABASE_URL` on PostgreSQL and MySQL rather than an in-memory database.
+Every generated project includes `dotenvy` and `sea-orm` with the matching SQLx driver (`sqlx-sqlite`, `sqlx-postgres`, or `sqlx-mysql`), writes `DATABASE_URL` into `.env` and `.env.example`, creates `seeds/.gitkeep`, and generates a `tests/api_test.rs` suite that connects to a temporary `.sqlite` file on SQLite or `TEST_DATABASE_URL` and `DATABASE_URL` on PostgreSQL and MySQL rather than an in-memory database. When `--db` is `postgres` or `mysql`, `veyrheim new` also generates a `compose.yaml` using `postgres:17` or `mysql:8.4` with credentials, database name, and port matching `.env` and `.env.example`. When `--resource <Name>` is omitted, `migrations/` contains `.gitkeep`. When `--resource <Name>` is passed, `veyrheim new` also generates `migrations/0001_create_<plural_resource>.sql` with dialect-specific UUID primary keys (`TEXT` on SQLite, `UUID` on PostgreSQL, `BINARY(16)` on MySQL).
 
 ### `veyrheim serve`
 

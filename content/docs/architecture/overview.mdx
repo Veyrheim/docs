@@ -22,14 +22,9 @@ Keeping all ten crates in one workspace ensures macro codegen, facade feature fl
 | `veyrheim-test` | In-process `TestClient`, JSON-LD, Hydra, and JSON Schema assertions, plus `InMemoryStore` and `StaticFixtureProvider` fakes. |
 | `veyrheim-cli` | Project scaffolding, built-in hot-reload dev server, 3-tier app inspection, 13 `make:*` generators, SQL migrations, and OpenAPI 3.1 TypeScript SDK generation. |
 
-## Workspace examples
+## Reference example
 
-The `examples/` directory contains four private (`publish = false`) example crates that exercise Veyrheim across all three supported SQL backends:
-
-- [`examples/bookstore`](https://github.com/Veyrheim/veyrheim/tree/main/examples/bookstore) is the multi-driver reference API. It loads `DATABASE_URL` from `.env`, runs an integration suite across file-backed SQLite, PostgreSQL, and MySQL, and pairs SeaORM resources with a non-SQL `FeaturedQuote` provider, JWT auth, and HTTP caching.
-- [`examples/sqlite`](https://github.com/Veyrheim/veyrheim/tree/main/examples/sqlite) is a single-driver SQLite API with SQLite SQL migrations (`TEXT` UUID columns) and `.env` configuration.
-- [`examples/postgres`](https://github.com/Veyrheim/veyrheim/tree/main/examples/postgres) is a single-driver PostgreSQL API with PostgreSQL SQL migrations (`UUID` columns) and `.env` configuration.
-- [`examples/mysql`](https://github.com/Veyrheim/veyrheim/tree/main/examples/mysql) is a single-driver MySQL API with MySQL SQL migrations (`BINARY(16)` UUID columns) and `.env` configuration.
+[`examples/bookstore`](https://github.com/Veyrheim/veyrheim/tree/main/examples/bookstore) is the single private (`publish = false`) reference API in the workspace. It reads `DATABASE_URL` from `.env`, supports file-backed SQLite, PostgreSQL, and MySQL from one codebase, and runs its integration test suite across all three databases. Alongside SeaORM resources (`Author`, `Book`, and `Review`), it includes a non-SQL `FeaturedQuote` provider, a zero-config `BookStatus` enum resource, JWT authentication, and HTTP caching.
 
 ## Bookstore vertical-slice layout
 

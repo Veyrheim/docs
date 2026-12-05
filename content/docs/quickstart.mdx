@@ -7,15 +7,19 @@ In this tutorial, you create a SQLite-backed Veyrheim API for a `Book` resource,
 
 ## 1. Create a project and apply migrations
 
-Generate a new SQLite project with a starter `Book` resource and run the initial SQL migration:
+Create a new SQLite project, generate the `Book` resource slice, diff the schema into a SQL migration, and apply it:
 
 ```bash
-veyrheim new bookstore-api --resource Book --db sqlite
+veyrheim new bookstore-api --db sqlite
 cd bookstore-api
+veyrheim make:resource Book --fields "title:String,summary:Option<String>,published_year:i32"
+veyrheim migrations:diff
 veyrheim migrations:migrate
 ```
 
-`veyrheim new` creates the `src/book/` vertical slice with a time-ordered UUID v7 primary key (`id: Uuid`, assigned via `Uuid::now_v7()`), a SeaORM entity, an exhaustive column mapper, providers, processors, and an integration test. `veyrheim migrations:migrate` creates `bookstore_api.sqlite` and applies `migrations/0001_create_books.sql`.
+To use PostgreSQL or MySQL instead, pass `--db postgres` or `--db mysql` to `veyrheim new` and run `docker compose up -d --wait` before `veyrheim migrations:diff`.
+
+`veyrheim make:resource Book` creates the `src/book/` vertical slice with a time-ordered UUID v7 primary key (`id: Uuid`, assigned via `Uuid::now_v7()`), a SeaORM entity, an exhaustive column mapper, providers, and processors, and wires `Book` into `src/lib.rs`. `veyrheim migrations:diff` writes the SQL table creation script under `migrations/`, and `veyrheim migrations:migrate` creates `bookstore_api.sqlite` and applies it.
 
 ## 2. Declare the API resource contract
 

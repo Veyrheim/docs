@@ -7,7 +7,7 @@ Veyrheim organizes applications into vertical resource slices. Each API resource
 
 ## Generated application layout
 
-Running `veyrheim new acme-api --resource Product --db sqlite` creates this directory tree:
+Running `veyrheim new acme-api --db postgres` creates an empty API layout with a matching `compose.yaml`:
 
 <Files>
   <Folder name="acme-api" defaultOpen>
@@ -16,8 +16,9 @@ Running `veyrheim new acme-api --resource Product --db sqlite` creates this dire
     <File name=".env.example" />
     <File name=".gitignore" />
     <File name="README.md" />
+    <File name="compose.yaml" />
     <Folder name="migrations" defaultOpen>
-      <File name="0001_create_products.sql" />
+      <File name=".gitkeep" />
     </Folder>
     <Folder name="seeds">
       <File name=".gitkeep" />
@@ -25,29 +26,38 @@ Running `veyrheim new acme-api --resource Product --db sqlite` creates this dire
     <Folder name="src" defaultOpen>
       <File name="lib.rs" />
       <File name="main.rs" />
-      <Folder name="product" defaultOpen>
-        <File name="mod.rs" />
-        <Folder name="entity">
-          <File name="mod.rs" />
-        </Folder>
-        <Folder name="mapper">
-          <File name="mod.rs" />
-        </Folder>
-        <Folder name="provider" defaultOpen>
-          <File name="mod.rs" />
-          <File name="item.rs" />
-          <File name="collection.rs" />
-        </Folder>
-        <Folder name="processor" defaultOpen>
-          <File name="mod.rs" />
-          <File name="create.rs" />
-          <File name="update.rs" />
-          <File name="delete.rs" />
-        </Folder>
-      </Folder>
     </Folder>
     <Folder name="tests" defaultOpen>
       <File name="api_test.rs" />
+    </Folder>
+  </Folder>
+</Files>
+
+Using `--db sqlite` (the default) omits `compose.yaml`. Using `--db mysql` generates a `mysql:8.4` `compose.yaml` instead of `postgres:17`. You can also pass the optional `--resource <Name>` flag to `veyrheim new` if you want a starter resource slice generated immediately.
+
+## Adding a resource slice
+
+Running `veyrheim make:resource Product --fields "name:String,stock:i32"` creates `src/product/` and automatically wires `pub mod product;` and `.resource::<Product>()` into `src/lib.rs`:
+
+<Files>
+  <Folder name="src/product" defaultOpen>
+    <File name="mod.rs" />
+    <Folder name="entity">
+      <File name="mod.rs" />
+    </Folder>
+    <Folder name="mapper">
+      <File name="mod.rs" />
+    </Folder>
+    <Folder name="provider" defaultOpen>
+      <File name="mod.rs" />
+      <File name="item.rs" />
+      <File name="collection.rs" />
+    </Folder>
+    <Folder name="processor" defaultOpen>
+      <File name="mod.rs" />
+      <File name="create.rs" />
+      <File name="update.rs" />
+      <File name="delete.rs" />
     </Folder>
   </Folder>
 </Files>

@@ -44,29 +44,35 @@ veyrheim doctor
 
 ## Create a new project
 
-Run `veyrheim new` with a project name, starter resource name, and database backend. Running `veyrheim new` without flags launches an interactive prompt for the project name, starter resource, database backend, and listening port.
+Run `veyrheim new` with a project name and database backend. Running `veyrheim new` without flags launches an interactive prompt for the project name, database backend, and listening port. Pass `--resource <Name>` only if you want a starter resource generated immediately.
 
 ```bash tab="SQLite"
-veyrheim new acme-api --resource Product
+veyrheim new acme-api
 cd acme-api
+veyrheim make:resource Product --fields "name:String,stock:i32"
+veyrheim migrations:diff
 veyrheim migrations:migrate
 ```
 
 ```bash tab="PostgreSQL"
-veyrheim new acme-api --resource Product --db postgres
+veyrheim new acme-api --db postgres
 cd acme-api
-# Update DATABASE_URL in .env if your local PostgreSQL credentials differ
+docker compose up -d --wait
+veyrheim make:resource Product --fields "name:String,stock:i32"
+veyrheim migrations:diff
 veyrheim migrations:migrate
 ```
 
 ```bash tab="MySQL"
-veyrheim new acme-api --resource Product --db mysql
+veyrheim new acme-api --db mysql
 cd acme-api
-# Update DATABASE_URL in .env if your local MySQL credentials differ
+docker compose up -d --wait
+veyrheim make:resource Product --fields "name:String,stock:i32"
+veyrheim migrations:diff
 veyrheim migrations:migrate
 ```
 
-Veyrheim supports file-backed SQLite (the default), PostgreSQL, and MySQL. Each backend enables the `orm` feature on `veyrheim`, adds `dotenvy` and the matching `sea-orm` driver feature (`sqlx-sqlite`, `sqlx-postgres`, or `sqlx-mysql`), writes `DATABASE_URL` into `.env` and `.env.example`, and creates an initial SQL migration in `migrations/`.
+Veyrheim supports file-backed SQLite (the default), PostgreSQL, and MySQL. Each backend enables the `orm` feature on `veyrheim`, adds `dotenvy` and the matching `sea-orm` driver feature (`sqlx-sqlite`, `sqlx-postgres`, or `sqlx-mysql`), writes `DATABASE_URL` into `.env` and `.env.example`, and creates `migrations/.gitkeep` and `seeds/.gitkeep`. Choosing `--db postgres` or `--db mysql` also generates a matching `compose.yaml` (`postgres:17` or `mysql:8.4`) with credentials, database name, and port matching `.env`.
 
 ## Add Veyrheim to an existing crate
 
@@ -89,11 +95,11 @@ tokio = { version = "1", features = ["macros", "rt-multi-thread", "net"] }
 tracing = "0.1"
 tracing-subscriber = { version = "0.3", features = ["env-filter"] }
 uuid = { version = "1", features = ["serde", "v7"] }
-veyrheim = { version = "0.1", features = ["openapi", "swagger-ui", "redoc", "scalar", "orm"] }
+veyrheim = { version = "0.2", features = ["openapi", "swagger-ui", "redoc", "scalar", "orm"] }
 
 [dev-dependencies]
 serde_json = "1"
-veyrheim-test = "0.1"
+veyrheim-test = "0.2"
 ```
 
 ```toml tab="PostgreSQL" title="Cargo.toml" lineNumbers
@@ -113,11 +119,11 @@ tokio = { version = "1", features = ["macros", "rt-multi-thread", "net"] }
 tracing = "0.1"
 tracing-subscriber = { version = "0.3", features = ["env-filter"] }
 uuid = { version = "1", features = ["serde", "v7"] }
-veyrheim = { version = "0.1", features = ["openapi", "swagger-ui", "redoc", "scalar", "orm"] }
+veyrheim = { version = "0.2", features = ["openapi", "swagger-ui", "redoc", "scalar", "orm"] }
 
 [dev-dependencies]
 serde_json = "1"
-veyrheim-test = "0.1"
+veyrheim-test = "0.2"
 ```
 
 ```toml tab="MySQL" title="Cargo.toml" lineNumbers
@@ -137,11 +143,11 @@ tokio = { version = "1", features = ["macros", "rt-multi-thread", "net"] }
 tracing = "0.1"
 tracing-subscriber = { version = "0.3", features = ["env-filter"] }
 uuid = { version = "1", features = ["serde", "v7"] }
-veyrheim = { version = "0.1", features = ["openapi", "swagger-ui", "redoc", "scalar", "orm"] }
+veyrheim = { version = "0.2", features = ["openapi", "swagger-ui", "redoc", "scalar", "orm"] }
 
 [dev-dependencies]
 serde_json = "1"
-veyrheim-test = "0.1"
+veyrheim-test = "0.2"
 ```
 
 If your resources use `DateTime<Utc>` or `Decimal`, add `chrono` and `rust_decimal` along with `"with-chrono"` and `"with-rust_decimal"` on `sea-orm`.
@@ -164,7 +170,7 @@ The `veyrheim` facade crate enables `["http", "openapi"]` by default. Enable add
 | `full` | No | All framework crates (`http`, `openapi`, `swagger-ui`, `redoc`, `scalar`, `orm`, `cache`, `auto-discovery`), excluding `test-utils`. |
 
 <Callout title="Keep test-utils in dev-dependencies" type="info">
-Prefer adding `veyrheim-test = "0.1"` under `[dev-dependencies]` rather than enabling `test-utils` in `[dependencies]`, so test assertions stay out of production release binaries.
+Prefer adding `veyrheim-test = "0.2"` under `[dev-dependencies]` rather than enabling `test-utils` in `[dependencies]`, so test assertions stay out of production release binaries.
 </Callout>
 
 ## Next steps
