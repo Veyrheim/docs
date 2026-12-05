@@ -1,70 +1,230 @@
 ---
-title: CLI Scaffolding & TypeScript Code Generation
-description: Scaffold projects with veyrheim new, generate vertical resource slices with make:resource, and emit TypeScript SDKs with generate:ts.
+title: CLI Console & Code Generation
+description: Create projects, run the hot-reload dev server, inspect routes and security, generate modules, manage SQL migrations, and emit TypeScript SDKs with veyrheim-cli.
 ---
 
-The `veyrheim-cli` crate provides the `veyrheim` binary for scaffolding projects, generating
-vertical resource slices, and producing strict TypeScript SDKs from OpenAPI 3.1 specifications.
+The `veyrheim-cli` crate installs the `veyrheim` binary. Use it to create projects, run a hot-reload development server, inspect compiled applications, generate Rust modules, manage databases and SQL migrations, and emit TypeScript SDKs.
 
-Install `veyrheim-cli` from crates.io, or run it from a checkout of [`Veyrheim/veyrheim`](https://github.com/Veyrheim/veyrheim):
+## Installation and command overview
+
+Install `veyrheim-cli` from crates.io, or run it from a local checkout of [`Veyrheim/veyrheim`](https://github.com/Veyrheim/veyrheim):
 
 ```bash
 cargo install veyrheim-cli
 
-# Or from a local checkout of Veyrheim/veyrheim:
+# Or from a local checkout of Veyrheim/veyrheim
 cargo install --path crates/veyrheim-cli
-cargo run -p veyrheim-cli -- --help
+cargo run -p veyrheim-cli -- list
 ```
 
-## `veyrheim new` — Scaffold a New Project
-
-Generates a complete Veyrheim project with a starter resource, HTTP server binary,
-OpenAPI 3.1, Swagger UI, ReDoc, and Scalar endpoints, and an end-to-end `veyrheim-test` integration
-test:
+Run `veyrheim list` to print all 41 commands grouped across seven namespaces (General, Lifecycle, Inspection & Debug, Make, Database, Migrations, and Codegen):
 
 ```bash
-# In-memory starter project (zero external database setup)
+veyrheim list
+```
+
+Every namespaced command uses colon syntax such as `route:list`, `make:resource`, and `migrations:migrate`. Each colon command also accepts a kebab-case alias (`route-list`, `make-resource`, `migrations-migrate`). Several commands register shorter aliases too, such as `dev` for `serve`, `check` for `doctor`, `debug:router` for `route:list`, and `debug:container` for `debug:state`.
+
+Commands with optional arguments prompt you interactively when stdin and stdout are attached to a terminal. Pass the global `-n` or `--no-interaction` flag in scripts and CI to skip all prompts and use defaults, or fail when required values are missing:
+
+```bash
+veyrheim -n new acme-api --resource Product --db sqlite
+```
+
+## Project lifecycle
+
+Use `new`, `serve`, `build`, and `start` to create, run, compile, and launch a Veyrheim API.
+
+### `veyrheim new`
+
+`veyrheim new` creates a project with a starter resource, an HTTP server binary wired with `BuiltApp::handle_cli_hook()`, OpenAPI 3.1, Swagger UI (`/docs`), ReDoc (`/redoc`), Scalar (`/scalar`), `.env`, `.env.example`, and a `veyrheim-test` integration test.
+
+Run `veyrheim new` without arguments in a terminal to use the interactive wizard for the project name, starter resource, database backend, and default HTTP port. Pass flags directly to skip prompts:
+
+```bash
+# In-memory starter project with zero database setup
 veyrheim new acme-api --resource Product
 
-# ORM + SQLite starter project (entity, mapper, Filterable column map, CRUD processors)
-veyrheim new acme-api --resource Product --orm --port 4000
+# PostgreSQL starter project with SeaORM, .env, and initial SQL migration
+veyrheim new acme-api --resource Product --db postgres --port 4000
 ```
 
-Options:
+`veyrheim new` accepts these options:
 
-- `--dir <path>` — target folder (defaults to `./<kebab-name>`)
-- `--resource <Name>` — starter resource name (defaults to `Item`)
-- `--orm` — include `veyrheim-orm`, entity, mapper, and SQLite schema bootstrap
-- `--port <port>` — default bind port in `src/main.rs` (defaults to `3000`)
-- `--force` — overwrite existing files
+- `--dir <path>` sets the target folder. Defaults to `./<kebab-name>`.
+- `--resource <Name>` sets the starter resource name. Defaults to `Item`.
+- `--db <backend>` selects the database backend (`none`, `sqlite`, `postgres`, or `mysql`). Defaults to `none`.
+- `--orm` is a compatibility alias for `--db sqlite`.
+- `--port <port>` sets the default HTTP port in `src/main.rs` and `.env`. Defaults to `3000`.
+- `--force` overwrites existing files.
 
-## `veyrheim make:resource` — Generate a Vertical Resource Slice
+When `--db` is `sqlite`, `postgres`, or `mysql`, `veyrheim new` adds `sea-orm` with the matching SQLx driver (`sqlx-sqlite`, `sqlx-postgres`, or `sqlx-mysql`). It also writes `DATABASE_URL` into `.env` and `.env.example`, and creates `migrations/0001_create_<plural_resource>.sql` alongside `seeds/.gitkeep`.
 
-Generates a clean per-resource module keeping the pure API contract at `<snake>/mod.rs` (never
-coupled to database entities) and explicit providers/processors in dedicated submodules:
+### `veyrheim serve`
+
+`veyrheim serve` (alias `dev`) builds and starts the development server with a built-in filesystem watcher for hot reload.
 
 ```bash
-# In-memory vertical slice
-veyrheim make:resource BlogPost \
-  --fields "title:String,body:String,summary:Option<String>"
+# Start on http://127.0.0.1:3000 with hot reload and open /docs
+veyrheim serve --open
 
-# ORM vertical slice with entity/, mapper/, provider/, processor/
+# Bind a custom port without watching files
+veyrheim serve --host 0.0.0.0 --port 4000 --no-watch
+```
+
+`veyrheim serve` loads `.env` and `.env.local` and sets `BIND_ADDR` to `{host}:{port}`. Package `.env` files override workspace files, and variables already set in your shell take precedence. By default the watcher monitors `src/`, `Cargo.toml`, `.env`, and `.env.local`. Changes to `.rs`, `Cargo.toml`, `Cargo.lock`, `.env`, `.env.local`, `.sql`, and `.html` files trigger a rebuild, while `target/`, `.git/`, SQLite files, editor swap files, and `.DS_Store` are ignored. If a rebuild fails, the previous server keeps running.
+
+`veyrheim serve` accepts these options:
+
+- `--host <addr>` sets the bind address. Defaults to `127.0.0.1`.
+- `--port <port>` sets the bind port. Defaults to `3000`.
+- `--no-watch` disables filesystem watching and hot reload.
+- `--open` opens the documentation URL in your default browser once the TCP port accepts connections.
+- `--open-path <path>` sets the URL path opened by `--open`. Defaults to `/docs`.
+- `-p` or `--package <name>` selects a Cargo workspace member.
+- `--bin <name>` selects a Cargo binary target.
+- `--release` builds and runs with Cargo's release profile.
+- `--watch-path <path>` adds an extra file or directory to watch (repeatable).
+- `--debounce-ms <ms>` sets the rebuild debounce window in milliseconds. Defaults to `300`.
+- `--project-dir <path>` overrides the project directory.
+
+### `veyrheim build`
+
+`veyrheim build` compiles the application binary with Cargo's `--release` profile by default, then prints build time and binary size.
+
+```bash
+# Release build and OpenAPI 3.1 artifact export
+veyrheim build --dump-openapi dist/openapi.json
+
+# Debug build for a specific target and feature set
+veyrheim build --debug --target x86_64-unknown-linux-musl --features orm,cache
+```
+
+`veyrheim build` accepts these options:
+
+- `--debug` compiles the `debug` profile instead of `--release`.
+- `--target <triple>` passes a Rust target triple to `cargo build`.
+- `--features <list>` passes a comma-separated Cargo feature list.
+- `--all-features` enables all Cargo features.
+- `--dump-openapi <path>` writes the OpenAPI 3.1 JSON document to `<path>` after the build by invoking the compiled binary's CLI hook.
+- `-p` or `--package <name>`, `--bin <name>`, and `--project-dir <path>` select the workspace package, binary target, or project directory.
+
+### `veyrheim start`
+
+`veyrheim start` runs the prebuilt `release` binary with `.env` and `.env.local` loaded.
+
+```bash
+# Apply pending SQL migrations, build if missing, and start the release binary
+veyrheim start --migrate --build --host 0.0.0.0 --port 8080
+```
+
+`veyrheim start` accepts these options:
+
+- `--migrate` applies pending SQL migrations from `migrations/` before the server starts.
+- `--database-url <url>` overrides `DATABASE_URL` when `--migrate` is enabled.
+- `--build` compiles the binary automatically when it does not exist yet.
+- `--debug` runs the `debug` profile binary instead of `release`.
+- `--host <addr>` and `--port <port>` override `BIND_ADDR`.
+- `-p` or `--package <name>`, `--bin <name>`, and `--project-dir <path>` select the workspace package, binary target, or project directory.
+
+## Application inspection and debugging
+
+Inspection commands read an `AppManifest` through a three-tier pipeline:
+
+1. **Compiled application hook.** By default, the CLI runs your binary with `--veyrheim-inspect` (`VEYRHEIM_INSPECT=1`). `BuiltApp::handle_cli_hook()` prints the complete `AppManifest` and exits before a TCP socket binds. This manifest includes routes, resources, properties, operations, filters, security expressions, container state, lifecycle hooks, cache headers, OpenAPI 3.1, and Hydra docs. Pass `--no-build` to reuse an existing binary in `target/debug` or `target/release`.
+2. **Live server URL.** When you pass `--url <url>` (such as `http://127.0.0.1:3000` or `http://127.0.0.1:3000/api/docs.json`), the CLI fetches live OpenAPI and Hydra documents over HTTP without local compilation.
+3. **Static source scan.** When you pass `--static-only`, or when the compiled hook fails, the CLI parses `#[derive(ApiResource)]` structs under `src/` with `syn`. Static scanning requires neither compilation nor a database. Container state, authenticators, voters, and OpenAPI or Hydra documents are available only from the compiled hook or a live URL.
+
+Projects created with `veyrheim new` already call `handle_cli_hook()`. In an existing project, add the hook check to `src/main.rs` right after you build `BuiltApp`:
+
+```rust title="src/main.rs"
+let app = bookstore::build_app(&db)?;
+if app.handle_cli_hook().await? {
+    return Ok(());
+}
+```
+
+`handle_cli_hook()` handles both introspection (`--veyrheim-inspect`) and IRI cache purges (`--veyrheim-purge-iris`), then returns `Ok(true)` so `main` exits immediately.
+
+All introspection commands accept `--url <url>`, `-p` or `--package <name>`, `--bin <name>`, `--static-only`, `--no-build`, and `--project-dir <path>`. Table-rendering commands accept `--format table` (default) or `--format json`.
+
+| Command | Aliases | Purpose and key flags |
+| --- | --- | --- |
+| `veyrheim about` | none | Prints CLI and core versions, manifest source, Cargo package and features, API summary, security and container counts, redacted `DATABASE_URL`, loaded `.env` files, and Rust toolchain info. Supports `--format`. |
+| `veyrheim doctor` | `check` | Verifies the Rust toolchain, Cargo project, `veyrheim` dependency, `.env` files, app introspection, database connectivity (`SELECT 1`), and migration status. Exits non-zero on failure. Supports `--format` and `--database-url`. |
+| `veyrheim route:list` | `route-list`, `debug:router`, `debug-router` | Lists mounted routes with method, path, name, kind, resource, handler, security expression, and status code. Filter with `--method`, `--resource`, `--path`, `--kind`, and `--api-only`. Supports `--format`. |
+| `veyrheim route:match <method> <path>` | `route-match`, `router:match`, `router-match` | Matches a concrete HTTP method and path against mounted routes, prints handler metadata and extracted path parameters, and lists allowed methods on a 405 mismatch. Supports `--format`. |
+| `veyrheim debug:resource [name]` | `debug-resource` | Lists all registered resources or prints full property, operation, filter, pagination, security, and cache details for one resource. Supports `--format`. |
+| `veyrheim debug:security` | `debug-security` | Displays the configured `Authenticator`, registered `SecurityVoter` types, and all resource, operation, `security_post_denormalize`, and property security expressions. Supports `--format`. |
+| `veyrheim debug:state` | `debug-state`, `debug:container`, `debug-container` | Displays registered container states, provider and processor instances, lifecycle hooks, configured cache purger, and operation handler bindings. Supports `--format`. |
+| `veyrheim openapi:export` | `openapi-export`, `api:openapi:export` | Exports the OpenAPI 3.1 JSON document to stdout (`-o -`, default) or a file (`-o <path>`). Supports `--compact`. |
+| `veyrheim hydra:export` | `hydra-export`, `api:hydra:export` | Exports the Hydra `ApiDocumentation` JSON-LD document to stdout (`-o -`, default) or a file (`-o <path>`). Supports `--compact`. |
+| `veyrheim cache:purge <iris>...` | `cache-purge`, `cache:clear`, `cache-clear` | Purges one or more IRIs through the app's configured `CachePurger` via `handle_cli_hook()`, or sends a direct HTTP `BAN` request when `--url <proxy-url>` is passed (`--ban-header`, default `Veyrheim-Ban-Regex`). |
+
+These examples run the inspection commands against the workspace `bookstore` package:
+
+```bash
+# Inspect routes as JSON, excluding documentation endpoints
+veyrheim route:list -p bookstore --api-only --format json
+
+# Check which handler serves a path and what parameters are extracted
+veyrheim route:match -p bookstore GET /api/books/019501a0-0000-7000-8000-000000000001
+
+# Inspect security rules and container bindings
+veyrheim debug:security -p bookstore
+veyrheim debug:state -p bookstore
+
+# Purge two cached IRIs through Varnish directly
+veyrheim cache:purge /api/books /api/books/1 --url http://127.0.0.1:6081
+```
+
+## Code generation
+
+The `make:*` namespace includes 13 generators for resources, ORM modules, handlers, security components, tests, seeders, and migrations.
+
+`make:resource`, `make:entity`, `make:provider`, `make:processor`, and `make:authenticator` prompt interactively in a terminal when required options are omitted. Pass `-n` or `--no-interaction` to skip prompts.
+
+`make:resource`, `make:voter`, `make:authenticator`, and `make:hook` automatically update `src/lib.rs`. Each command adds `pub mod ...;` and inserts the builder call before `.build()` on `App::new()`. Wiring is idempotent. Pass `--no-wire` on any of these four commands to leave `src/lib.rs` untouched. If `src/lib.rs` does not contain an `App::new()` builder chain, the CLI prints manual wiring instructions instead.
+
+| Command | Output path (default) | Auto-wires `src/lib.rs` | Key flags |
+| --- | --- | --- | --- |
+| `make:resource [name]` | `src/<snake>/` | Yes (`--no-wire`) | `--path`, `--id-type` (`uuid`, `i32`, `string`), `--operations`, `--fields`, `--security`, `--orm`, `--dir`, `--force` |
+| `make:entity [name]` | `src/<snake>/entity/mod.rs` | No | `--table`, `--id-type`, `--fields`, `--belongs-to` (repeatable), `--dir`, `--force` |
+| `make:mapper <name>` | `src/<snake>/mapper/mod.rs` | No | `--fields`, `--dir`, `--force` |
+| `make:provider [name]` | `src/<snake>/provider/<stem>.rs` | No | `--resource`, `--kind` (`item`, `collection`, `subresource`), `--uri-var`, `--state`, `--orm`, `--dir`, `--force` |
+| `make:processor [name]` | `src/<snake>/processor/<stem>.rs` | No | `--resource`, `--kind` (`create`, `update`, `delete`, `custom`, `messenger`), `--input`, `--output`, `--state`, `--orm`, `--dir`, `--force` |
+| `make:dto <name>` | `src/dto/<snake>.rs` | No | `--kind` (`input`, `output`, or `both`, default `both`), `--fields`, `--dir`, `--force` |
+| `make:voter <name>` | `src/<snake>.rs` | Yes (`--no-wire`) | `--resource`, `--attribute` (default `RESOURCE_EDIT`), `--dir`, `--force` |
+| `make:authenticator [name]` | `src/<snake>.rs` | Yes (`--no-wire`) | `--kind` (`jwt`, `api-key`, `bearer`), `--dir`, `--force` |
+| `make:hook <name>` | `src/<snake>.rs` | Yes (`--no-wire`) | `--dir`, `--force` |
+| `make:filter <name>` | `src/filters/<snake>.rs` | No | `--param` (default `q`), `--value-type` (default `String`), `--dir`, `--force` |
+| `make:test <resource>` | `tests/<snake>_http.rs` | No | `--path`, `--orm`, `--dir` (default `tests`), `--force` |
+| `make:seeder <name>` | `seeds/<ts>_<snake>.sql` | No | `--sql`, `--rust` (`src/seeders/<snake>.rs`), `--table`, `--dir`, `--seeds-dir`, `--force` |
+| `make:migration <name>` | `migrations/<ts>_<name>.sql` | No | `--dir`, `--project-dir`, `-p` or `--package` |
+
+Every `make:*` command also accepts its kebab-case alias (for example `make-resource` and `make-voter`).
+
+### Vertical resource slice example
+
+`make:resource` keeps the pure API contract in `src/<snake>/mod.rs` with zero persistence attributes and generates explicit providers and processors in dedicated submodules:
+
+```bash
+# ORM vertical slice with entity, mapper, providers, and processors
 veyrheim make:resource Article \
   --orm \
   --id-type uuid \
   --operations get,get_collection,post,patch,delete \
-  --fields "title:String,views:i32,summary:Option<String>"
+  --fields "title:String,views:i32,summary:Option<String>" \
+  --security "is_granted('ROLE_USER')"
 ```
 
-Alias: `veyrheim make-resource`.
-
-Generated layout (`--orm`):
+Passing `--orm` generates this directory layout:
 
 ```text
 src/article/
-├── mod.rs                 # Pure #[derive(ApiResource)] contract (zero DB attributes)
-├── entity/mod.rs          # ORM table model definition
-├── mapper/mod.rs          # Explicit Model -> Article & ArticleFilterable -> Column maps
+├── mod.rs                 # Pure #[derive(ApiResource)] contract
+├── entity/mod.rs          # SeaORM table model
+├── mapper/mod.rs          # Explicit Model to Article and ArticleFilterable to Column maps
 ├── provider/
 │   ├── mod.rs
 │   ├── item.rs            # #[provider(db: DatabaseConnection)] ItemProvider
@@ -72,18 +232,108 @@ src/article/
 └── processor/
     ├── mod.rs
     ├── create.rs          # #[processor(db: DatabaseConnection)] POST processor (UUID v7)
-    ├── update.rs          # #[processor(db: DatabaseConnection)] PUT/PATCH processor
+    ├── update.rs          # #[processor(db: DatabaseConnection)] PUT and PATCH processor
     └── delete.rs          # #[processor(db: DatabaseConnection)] DELETE processor
 ```
 
-## `veyrheim generate:ts` — TypeScript Types & JSON-LD Client
-
-Reads an OpenAPI 3.1 JSON document from a local file **or** directly from a live Veyrheim server
-URL (for example `http://127.0.0.1:3000/api/docs.json`) and emits strict TypeScript interfaces plus
-a typed `fetch`-based JSON-LD / Hydra client:
+These examples cover other common generators:
 
 ```bash
-# Generate directly from a running bookstore dev server
+# Generate a JWT authenticator and a resource-scoped voter (both auto-wired into src/lib.rs)
+veyrheim make:authenticator JwtAuth --kind jwt
+veyrheim make:voter ArticleOwnerVoter --resource Article --attribute ARTICLE_EDIT
+
+# Generate a custom input and output DTO, a filter, an integration test, and a SQL seeder
+veyrheim make:dto PublishArticle --kind both --fields "publish_at:String"
+veyrheim make:filter RecentArticlesFilter --param days --value-type i64
+veyrheim make:test Article --orm
+veyrheim make:seeder Articles --sql --table articles
+```
+
+## Database and SQL migrations
+
+Database (`db:*`) and migration (`migrations:*`) commands work against SQLite (`sqlite:`), PostgreSQL (`postgres://` or `postgresql://`), and MySQL or MariaDB (`mysql://` or `mariadb://`).
+
+Connection URLs resolve in this order:
+
+1. Explicit `--database-url <url>` flag.
+2. `DATABASE_URL` in your shell environment.
+3. `DATABASE_URL` in `.env.local` or `.env`.
+
+All `db:*` and database-connected `migrations:*` commands also accept `-p` or `--package <name>` and `--project-dir <path>`.
+
+### Database commands
+
+| Command | Aliases | Purpose and key flags |
+| --- | --- | --- |
+| `veyrheim db:create` | `db-create` | Creates the SQLite file or runs `CREATE DATABASE` on PostgreSQL or MySQL. Pass `--if-not-exists` to succeed if the database already exists. |
+| `veyrheim db:drop` | `db-drop` | Deletes the SQLite file (including `-wal` and `-shm` sidecars) or runs `DROP DATABASE`. Requires `--force`. Supports `--if-exists`. |
+| `veyrheim db:query <sql>` | `db-query` | Executes an ad-hoc SQL statement and renders result sets (`SELECT`, `PRAGMA`, `SHOW`, `EXPLAIN`, `WITH`, `VALUES`, or `RETURNING`) as a table or JSON (`--format table` or `--format json`), or reports affected rows for writes. |
+| `veyrheim db:seed` | `db-seed` | Runs `*.sql` files in `seeds/` (falling back to `migrations/seeds/`) in lexicographical order, each inside a transaction. Supports `--dir <path>` and `--file <path>`. |
+| `veyrheim db:schema:validate` | `db-schema-validate`, `schema:validate` | Scans SeaORM `DeriveEntityModel` structs in `src/` and compares them against the live database schema. Reports missing or extra tables and columns (`--format table` or `--format json`) and exits non-zero on drift. |
+
+### Migration commands
+
+| Command | Aliases | Purpose and key flags |
+| --- | --- | --- |
+| `veyrheim migrations:generate <name>` | `migrations-generate`, `migration:generate` | Creates a timestamped `migrations/<YYYYMMDDHHMMSS>_<snake_name>.sql` file with `-- migrate:up` and `-- migrate:down` markers (equivalent to `make:migration`). Supports `--dir`. |
+| `veyrheim migrations:diff [name]` | `migrations-diff`, `migration:diff` | Compares SeaORM entities in `src/` against the live database and writes a migration with dialect-specific `CREATE TABLE` and `ALTER TABLE ... ADD COLUMN` SQL (default name `schema_diff`). Supports `--dir` and `--dry-run`. |
+| `veyrheim migrations:migrate` | `migrations-migrate`, `migration:up` | Applies pending migrations in ascending version order, each inside a transaction. Supports `--dir`, `--steps <n>`, and `--dry-run`. |
+| `veyrheim migrations:rollback` | `migrations-rollback`, `migration:down` | Reverts applied migrations in reverse version order. Supports `--dir`, `--steps <n>` (default `1`), and `--dry-run`. Fails if a migration lacks rollback SQL. |
+| `veyrheim migrations:status` | `migrations-status`, `migration:status` | Lists every migration as `applied`, `pending`, `mismatch`, or `missing_file`. Supports `--dir` and `--format table` or `--format json`. |
+| `veyrheim migrations:fresh` | `migrations-fresh`, `migration:fresh` | Drops all user tables (or resets PostgreSQL's `public` schema) and re-applies all migrations from scratch. Requires `--force`. Supports `--dir`, `--seed`, and `--seeds-dir`. |
+
+Run these commands for a standard database setup and migration flow:
+
+```bash
+veyrheim db:create --if-not-exists
+veyrheim migrations:diff create_articles
+veyrheim migrations:migrate --dry-run
+veyrheim migrations:migrate
+veyrheim db:schema:validate
+veyrheim db:seed
+```
+
+### SQL migration file format
+
+Single-file migrations use `<version>_<snake_name>.sql` with `-- migrate:up` and `-- migrate:down` section markers:
+
+```sql title="migrations/20260401120000_create_articles.sql"
+-- migrate:up
+CREATE TABLE articles (
+    id TEXT PRIMARY KEY,
+    title TEXT NOT NULL,
+    views INTEGER NOT NULL,
+    summary TEXT
+);
+
+-- migrate:down
+DROP TABLE IF EXISTS articles;
+```
+
+The runner also loads paired `<version>_<snake_name>.up.sql` and optional `<version>_<snake_name>.down.sql` files, as well as plain `.sql` files without markers (treated as upward-only).
+
+### Tracking table and checksum verification
+
+The runner records applied migrations in `_veyrheim_migrations` with four columns (`version` as primary key, `name`, `checksum`, and `applied_at` as an RFC 3339 UTC timestamp).
+
+For each migration, `veyrheim-cli` computes a deterministic 64-bit FNV-1a hexadecimal checksum over its upward SQL. Before applying new migrations, `migrations:migrate` compares every recorded checksum against the corresponding file on disk and aborts if an already-applied file changed. Run `migrations:status` to inspect edited (`mismatch`) or deleted (`missing_file`) migrations.
+
+## TypeScript SDK generation and shell completions
+
+### `veyrheim generate:ts`
+
+`veyrheim generate:ts` (alias `generate-ts`) emits strict TypeScript interfaces and a typed `fetch` client for JSON-LD and Hydra APIs from an OpenAPI 3.1 document.
+
+When you omit `--input`, `generate:ts` introspects the current Veyrheim project through its compiled CLI hook (`handle_cli_hook()`). You can also point `--input` at a live server OpenAPI URL or a local OpenAPI JSON file:
+
+```bash
+# Generate directly from the current project without running a server
+veyrheim generate:ts \
+  --output frontend/src/api/client.ts \
+  --client-name BookstoreClient
+
+# Generate from a running server URL
 veyrheim generate:ts \
   --input http://127.0.0.1:3000/api/docs.json \
   --output frontend/src/api/bookstore.ts \
@@ -96,18 +346,33 @@ veyrheim generate:ts \
   --types-only
 ```
 
-Alias: `veyrheim generate-ts`.
+`veyrheim generate:ts` accepts these options:
 
-What the generated TypeScript SDK handles automatically:
+- `-i` or `--input <file-or-url>` reads OpenAPI 3.1 JSON from a file path or `http://` or `https://` URL. When omitted, the CLI introspects the current project.
+- `-o` or `--output <path>` writes the generated TypeScript file, or prints to stdout when set to `-` (default `-`).
+- `--client-name <Name>` sets the generated client class name. Defaults to `ApiClient`.
+- `--types-only` emits only TypeScript interfaces and type definitions without the `fetch` client class.
+- `-p` or `--package <name>`, `--bin <name>`, `--static-only`, and `--project-dir <path>` configure project discovery when `--input` is omitted.
 
-- JSON-LD metadata keys (`"@context"`, `"@id"`, `"@type"`) and Hydra keys (`"hydra:member"`,
-  `"hydra:totalItems"`, `"hydra:view"`, `"hydra:search"`).
-- OpenAPI 3.1 nullable unions (`string | null`), typed write/patch DTOs, and query parameter
-  interfaces (including bracket filters like `"order[title]"` and array sparse fieldsets like
-  `"properties[]"`).
-- Strict content negotiation headers: `Accept: application/ld+json`,
-  `Content-Type: application/ld+json` on `POST`/`PUT`, and
-  `Content-Type: application/merge-patch+json` on `PATCH`.
-- Typed `VeyrheimApiError` carrying `status`, `problem?: HydraError | HydraConstraintViolation`,
-  and the raw `Response`.
-- `@deprecated` JSDoc annotations preserved from operation overrides.
+The generated TypeScript SDK handles these details automatically:
+
+- JSON-LD keys (`"@context"`, `"@id"`, `"@type"`) and Hydra collection keys (`"hydra:member"`, `"hydra:totalItems"`, `"hydra:view"`, `"hydra:search"`).
+- OpenAPI 3.1 nullable unions (`string | null`), typed write and patch DTOs, bracket filter parameters (such as `"order[title]"`), and array sparse fieldsets (such as `"properties[]"`).
+- Strict content negotiation headers (`Accept: application/ld+json`, `Content-Type: application/ld+json` on `POST` and `PUT`, and `Content-Type: application/merge-patch+json` on `PATCH`).
+- Typed `VeyrheimApiError` with `status`, `problem?: HydraError | HydraConstraintViolation`, and the raw `Response`.
+- `@deprecated` JSDoc annotations preserved from operation metadata.
+
+### `veyrheim completions`
+
+`veyrheim completions` (alias `completion`) prints shell completion scripts to stdout for `bash`, `zsh`, `fish`, `elvish`, and `powershell` (also `ps` and `pwsh`).
+
+```bash
+# Zsh
+veyrheim completions zsh > ~/.zfunc/_veyrheim
+
+# Bash
+veyrheim completions bash > ~/.local/share/bash-completion/completions/veyrheim
+
+# Fish
+veyrheim completions fish > ~/.config/fish/completions/veyrheim.fish
+```
