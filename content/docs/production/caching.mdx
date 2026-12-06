@@ -11,7 +11,7 @@ Add the `cache` feature to `veyrheim` in `Cargo.toml`.
 
 ```toml title="Cargo.toml" lineNumbers
 [dependencies]
-veyrheim = { version = "0.3", features = ["cache"] }
+veyrheim = { version = "0.4", features = ["cache"] }
 ```
 
 With `cache` enabled, `veyrheim::cache` re-exports `VarnishBanPurger`, `InMemoryCachePurger`, `CachePurger`, `InvalidatingProcessorDecorator`, and the RFC 9110 header helpers.
