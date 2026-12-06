@@ -199,12 +199,12 @@ docker compose up -d --wait
 cargo test
 ```
 
-Inside the `Veyrheim/veyrheim` workspace, `compose.yaml` defines PostgreSQL 17 on port `54329` and MySQL 8.4 on port `33069`. Start both containers with `make db-up`. Run all workspace tests, including the `#[ignore]` PostgreSQL (`TEST_POSTGRES_URL`) and MySQL (`TEST_MYSQL_URL`) suites, with `make test-db`. Stop and remove the containers with `make db-down`:
+Inside the `Veyrheim/veyrheim` workspace, `compose.yaml` defines PostgreSQL 17 on port `54329` and MySQL 8.4 on port `33069`. Start both containers with `docker compose up -d --wait`. Run all workspace tests, including the `#[ignore]` PostgreSQL (`TEST_POSTGRES_URL`) and MySQL (`TEST_MYSQL_URL`) suites, with `make test-db`. Stop and remove the containers with `docker compose down -v`:
 
 ```bash title="Run the workspace multi-database test suite" lineNumbers
-make db-up
+docker compose up -d --wait
 make test-db
-make db-down
+docker compose down -v
 ```
 
 ## Generating integration tests

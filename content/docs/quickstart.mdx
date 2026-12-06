@@ -280,9 +280,9 @@ make dev
 To run the full workspace test suite against PostgreSQL 17 and MySQL 8.4 containers defined in `compose.yaml`, start the databases and run `make test-db`:
 
 ```bash
-make db-up
+docker compose up -d --wait
 make test-db
-make db-down
+docker compose down -v
 ```
 
 ## Next steps
