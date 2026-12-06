@@ -225,7 +225,7 @@ All 13 `make:*` commands, `migrations:generate`, `new`, and `completions` accept
 | Command | Output path (default) | Auto-wires `src/lib.rs` | Key flags |
 | --- | --- | --- | --- |
 | `make:resource [name]` | `src/<snake>/` | Yes (`--no-wire`) | `--path`, `--operations`, `--fields`, `--security`, `--dir`, `--force` |
-| `make:entity [name]` | `src/<snake>/entity/mod.rs` | No | `--table`, `--fields`, `--belongs-to` (repeatable), `--dir`, `--force` |
+| `make:entity [name]` | `src/<snake>/entity/mod.rs` | Pivot modules (`ManyToMany`) | `--table`, `--db`, `--fields`, `--belongs-to` (repeatable), `--dir`, `--force` |
 | `make:mapper [name]` | `src/<snake>/mapper/mod.rs` | No | `--fields`, `--dir`, `--force` |
 | `make:provider [name]` | `src/<snake>/provider/<stem>.rs` | No | `--resource`, `--kind` (`item`, `collection`, `subresource`), `--uri-var`, `--state`, `--dir`, `--force` |
 | `make:processor [name]` | `src/<snake>/processor/<stem>.rs` | No | `--resource`, `--kind` (`create`, `update`, `delete`, `custom`, `messenger`), `--input`, `--output`, `--state`, `--dir`, `--force` |
@@ -290,18 +290,81 @@ veyrheim make:seeder Articles --sql --table articles
 
 When you omit `--fields` on a TTY, `make:resource`, `make:entity`, and `make:dto` open an interactive field wizard. The wizard prompts field by field until you press `Enter` on an empty field name.
 
-Type `?` at the field type prompt to print the 15 built-in type aliases and their Rust types: `string`, `uuid`, `i32`, `i64`, `u32`, `u64`, `f64`, `decimal`, `bool`, `json`, `array`, `datetime`, `date`, `relation`, and `embedded`. Common synonyms such as `text`, `int`, `boolean`, and `timestamp` also resolve to their built-in types.
+Autocomplete lists one lowercase alias per built-in type rather than duplicating Rust type names alongside aliases. You can still type Rust types manually (such as `String`, `i32`, `DateTime<Utc>`, or `Option<String>`), as well as synonyms such as `int`, `boolean`, and `timestamp`.
 
-When you choose `relation` or `embedded`, the wizard prompts for the target resource with fuzzy completion from `ProjectIndex` and emits `Iri<Target>` or `Embedded<Target>`. Each field also prompts for nullability and wraps nullable fields in `Option<T>`.
+Both `camelCase` and `snake_case` field names infer a default type before you type:
+
+- `*_at` and `*_timestamp` (such as `createdAt` or `published_at`) default to `datetime`.
+- `*_date`, `birthday`, and `dob` default to `date`. `*_time` defaults to `time` in `make:entity`.
+- `is_*`, `has_*`, `can_*`, `should_*`, `active`, `enabled`, and `published` default to `boolean` (`bool` in resources and DTOs).
+- `price`, `amount`, `cost`, `total`, `balance`, and `rate` default to `decimal`.
+- `weight`, `latitude`, `longitude`, and `*_ratio` default to `float` (`f64` in resources and DTOs).
+- `count`, `quantity`, `year`, `pages`, `rating`, and `*_count` default to `integer` (`i32` in resources and DTOs).
+- `description`, `content`, `body`, `bio`, and `summary` default to `text` in `make:entity` (`string` in resources and DTOs).
+- `metadata`, `payload`, `config`, and `settings` default to `jsonb` on PostgreSQL and `json` elsewhere.
+- `tags`, `labels`, `roles`, and `scopes` default to `array` on PostgreSQL and `json` elsewhere.
+- Names that match an existing resource or entity (singular or plural, such as `author` or `books`) default to `relation` and pre-fill the target.
+
+In `make:resource` and `make:dto`, typing `?` prints the 15 resource type aliases (`string`, `uuid`, `i32`, `i64`, `u32`, `u64`, `f64`, `decimal`, `bool`, `json`, `array`, `datetime`, `date`, `relation`, and `embedded`). Choosing `relation` or `embedded` emits `Iri<Target>` or `Embedded<Target>`, and each field prompts for nullability (`Option<T>`).
+
+### Database-aware `make:entity` wizard and relations
+
+`make:entity` derives its type catalog from the project database backend so generated SeaORM models only use types your database driver supports. The backend resolves in this order:
+
+1. Explicit `--db <sqlite|postgres|mysql>` flag.
+2. `DATABASE_URL` from your shell environment, `.env.local`, or `.env`.
+3. Unique `sea-orm` SQLx driver feature (`sqlx-sqlite`, `sqlx-postgres`, or `sqlx-mysql`) in `Cargo.toml` or `[workspace.dependencies]`.
+4. `sqlite` as the default fallback.
+
+Type `?` at the field type prompt to view the table for the active backend:
+
+| Backend | Supported types | Notes |
+| --- | --- | --- |
+| `sqlite` | `string`, `text`, `integer`, `bigint`, `float`, `decimal`, `boolean`, `datetime`, `date`, `time`, `uuid`, `json`, `blob`, `relation` | Skips `string` length prompt because SQLite stores text without length limits. |
+| `postgres` | SQLite types plus `smallint`, `jsonb`, and `array` | Prompts `string` length (`VARCHAR(N)`). `array` emits `Vec<String>` and reminds you to enable `postgres-array` on `sea-orm`. |
+| `mysql` | SQLite types plus `smallint`, `unsigned_int`, and `unsigned_bigint` | Prompts `string` length (`VARCHAR(N)`). `uuid` maps to `BINARY(16)`. |
+
+Typing a type unsupported by the active backend (such as `jsonb` on SQLite or `unsigned_int` on PostgreSQL) displays an error and reprompts.
+
+Each scalar column prompts for backend-appropriate options:
+
+- `string` prompts for **Field length** (default `255`) on PostgreSQL and MySQL and emits `#[sea_orm(column_type = "String(StringLen::N(N))")]`. SQLite skips this prompt.
+- `text` emits `#[sea_orm(column_type = "Text")]` with no length prompt.
+- `decimal` prompts for **Precision** (default `10`, range `1..=65`) and **Scale** (default `2`, range `0..=precision`) and emits `#[sea_orm(column_type = "Decimal(Some((p, s)))")]`.
+- Every column prompts for nullability (`Option<T>`).
+- Scalar columns other than `boolean`, `json`, `jsonb`, `array`, and `blob` prompt for uniqueness (`#[sea_orm(unique)]`, combined into one `#[sea_orm(...)]` attribute when `column_type` is also present).
+- Entities with a `float` (`f64`) column automatically omit `Eq` from `#[derive(Clone, Debug, PartialEq, DeriveEntityModel)]`.
+
+Choose `relation` (or type `ManyToOne`, `OneToMany`, `OneToOne`, or `ManyToMany` directly) to run the Symfony MakerBundle-style relation flow inside the field loop. Singular field names matching an entity default to `ManyToOne`, and plural names default to `OneToMany`:
+
+- **`ManyToOne`** adds a `<field>_id` foreign key, a `belongs_to` variant, and `impl Related<Target>`. It optionally appends the inverse `has_many` variant and `impl Related<Current>` on the target entity.
+- **`OneToMany`** adds a `has_many` variant and `impl Related<Target>` on the current entity, and appends the owning `<inverse>_id` foreign key, `belongs_to` variant, and `impl Related<Current>` on the target entity. Self-referencing `OneToMany` keeps the foreign key on the same entity.
+- **`OneToOne`** adds a unique `<field>_id` foreign key (`#[sea_orm(unique)]`), a `belongs_to` variant, and `impl Related<Target>`. It optionally appends the inverse `has_one` variant and `impl Related<Current>` on the target entity.
+- **`ManyToMany`** generates a composite-primary-key pivot entity under `src/<current>_<target>/entity/mod.rs` (wired into `src/lib.rs` when present) and emits `impl Related<...>` with `to()` and `via()` on the current entity and optionally on the target entity.
+
+All primary edits, consolidated inverse entity updates, and pivot files are previewed and applied together in one `FileEditPlan`. When a target entity file does not exist yet, the CLI prints a follow-up hint instead of failing.
+
+```bash title="Run make:entity interactively or with explicit flags" lineNumbers
+# Interactive DB-aware wizard (auto-detects backend from .env or Cargo.toml)
+veyrheim make:entity
+
+# Override the database backend explicitly
+veyrheim make:entity Product --db postgres
+
+# Non-interactive creation with --fields and --belongs-to
+veyrheim -n make:entity Invoice --db postgres \
+  --fields "number:String,total:Decimal,payload:Json" \
+  --belongs-to Customer
+```
 
 ### Updating existing slices in place
 
 When `make:resource` targets an existing `src/<snake>/mod.rs` or `make:entity` targets an existing `src/<snake>/entity/mod.rs` without `--force`, the CLI enters update mode instead of failing or overwriting existing code.
 
-The updater parses existing files with `syn` and appends only new fields idempotently across four places:
+The updater parses existing files with `syn` and appends only new items idempotently across four places:
 
 - The `#[derive(ApiResource)]` struct in `src/<snake>/mod.rs`. The updater also inserts missing `chrono`, `rust_decimal::Decimal`, `uuid::Uuid`, `veyrheim::Iri`, and `veyrheim::Embedded` imports.
-- The SeaORM `DeriveEntityModel` entity in `src/<snake>/entity/mod.rs`, including `#[sea_orm(column_type = "Decimal(Some((19, 4)))")]` column attributes and `belongs_to` `Relation` variants.
+- The SeaORM `DeriveEntityModel` entity in `src/<snake>/entity/mod.rs`, including `#[sea_orm(column_type = "...", unique)]` attributes, `chrono::NaiveTime` imports, automatic `Eq` removal when a float column is added, `belongs_to`, `has_many`, and `has_one` `Relation` variants, deduplicated `impl Related<...>` blocks, and consolidated inverse entity updates.
 - The mapper in `src/<snake>/mapper/mod.rs` (`to_<snake>()` and `<snake>_column()`).
 - The ORM create and update processors (`ActiveModel` `Set(...)` entries).
 
@@ -346,10 +409,14 @@ All `db:*` and database-connected `migrations:*` commands also accept `-p` or `-
 | `veyrheim migrations:status` | `migrations-status`, `migration:status` | Lists every migration as `applied`, `pending`, `mismatch`, or `missing_file`. Supports `--dir` and `--format table` or `--format json`. |
 | `veyrheim migrations:fresh` | `migrations-fresh`, `migration:fresh` | Drops all user tables (or resets PostgreSQL's `public` schema) and re-applies all migrations from scratch. Requires `--force`. Supports `--dir`, `--seed`, and `--seeds-dir`. |
 
-`migrations:diff` and `db:schema:validate` map SeaORM Rust column types to backend-specific SQL types:
+`migrations:diff` and `db:schema:validate` map SeaORM `#[sea_orm(column_type = "...")]` attributes and Rust column types to backend-specific SQL types:
 
 - `Uuid` maps to `TEXT` on SQLite, `UUID` on PostgreSQL, and `BINARY(16)` on MySQL.
-- `Decimal` fields annotated with `#[sea_orm(column_type = "Decimal(Some((19, 4)))")]` map to `TEXT` on SQLite and `DECIMAL(19, 4)` on PostgreSQL and MySQL.
+- `#[sea_orm(column_type = "String(StringLen::N(N))")]` maps to `VARCHAR(N)` on PostgreSQL and MySQL and `TEXT` on SQLite. `#[sea_orm(column_type = "Text")]` maps to `TEXT` on all backends.
+- `#[sea_orm(column_type = "Decimal(Some((p, s)))")]` maps to `DECIMAL(p, s)` on PostgreSQL and MySQL and `TEXT` on SQLite.
+- `#[sea_orm(column_type = "JsonBinary")]` maps to `JSONB` on PostgreSQL, `JSON` on MySQL, and `TEXT` on SQLite. `#[sea_orm(column_type = "Json")]` maps to `JSON` on PostgreSQL and MySQL and `TEXT` on SQLite.
+- `NaiveTime` maps to `TIME` on PostgreSQL and MySQL and `TEXT` on SQLite. `Vec<String>` maps to `TEXT[]` on PostgreSQL. `u16`, `u32`, and `u64` map to `SMALLINT UNSIGNED`, `INT UNSIGNED`, and `BIGINT UNSIGNED` on MySQL.
+- `#[sea_orm(unique)]` emits `UNIQUE`, and multi-column primary keys emit a table-level `PRIMARY KEY (...)` clause.
 
 Run these commands for a standard database setup and migration flow:
 
