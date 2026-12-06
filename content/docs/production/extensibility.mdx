@@ -187,7 +187,7 @@ Explicit `.resource::<R>()` calls are the default so every mounted resource stay
 
 ```toml title="Cargo.toml" lineNumbers
 [dependencies]
-veyrheim = { version = "0.4", features = ["auto-discovery"] }
+veyrheim = { version = "0.5", features = ["auto-discovery"] }
 ```
 
 When `auto-discovery` is active, `#[derive(ApiResource)]` registers each linked resource via `inventory`. Call `App::discover_resources()` to mount every discovered resource in deterministic `short_name` order.
