@@ -21,9 +21,21 @@ let built = App::new()
     .openapi_info(
         OpenApiInfo::new("Bookstore API", "1.0.0")
             .with_description("JSON-LD and Hydra API built with Veyrheim.")
+            .with_terms_of_service("https://example.com/terms")
+            .with_contact(Some("API Team"), Some("https://example.com/docs"), Some("api@example.com"))
+            .with_license("MIT", Some("https://opensource.org/licenses/MIT"))
+            .with_external_docs("https://example.com/guides", Some("Integration guides"))
+            .with_server("http://127.0.0.1:3000", Some("Local development"))
+            .with_server("https://api.example.com", Some("Production"))
+            .with_tag("Catalog", Some("Public catalog browsing endpoints."))
+            .with_entrypoint_tag("Discovery")
             .with_bearer_jwt_auth("bearerAuth")
             .with_api_key_header("apiKey", "X-API-Key"),
     )
+    .customize_openapi(|doc| {
+        // Add custom non-resource paths (such as /health) or vendor extensions (x-tagGroups, x-logo)
+        let _ = doc;
+    })
     .docs("/docs")
     .redoc("/redoc")
     .scalar("/scalar")
@@ -33,17 +45,21 @@ let built = App::new()
 `OpenApiInfo` accepts these builder methods:
 
 - `OpenApiInfo::new(title, version)` sets `info.title` and `info.version`.
-- `.with_description(markdown)` sets `info.description`.
+- `.with_description(markdown)`, `.with_terms_of_service(url)`, `.with_contact(name, url, email)`, `.with_license(name, url)`, and `.with_external_docs(url, description)` populate top-level OpenAPI metadata.
+- `.with_server(url, description)` appends environment server entries (`servers[]`).
+- `.with_tag(name, description)` declares ordered top-level tags, and `.with_entrypoint_tag(name)` tags the Hydra entrypoint operation.
 - `.with_bearer_jwt_auth(name)` adds an HTTP Bearer JWT scheme in `components.securitySchemes`.
 - `.with_api_key_header(name, header_name)` adds an API key header scheme in `components.securitySchemes`.
 - `.with_security_scheme(name, scheme)` registers any custom `utoipa::openapi::security::SecurityScheme`.
 
 The generated OpenAPI 3.1 document includes:
 
-- Component schemas for `{ShortName}.jsonld`, `{ShortName}Write`, `{ShortName}Patch`, `HydraCollection.{ShortName}`, `HydraEntrypoint`, `HydraPartialCollectionView`, `HydraIriTemplate`, `HydraIriTemplateMapping`, `HydraError`, and `HydraConstraintViolation`.
-- Path items for the Hydra Entrypoint and every resource operation, subresource, and custom operation, including `application/ld+json` and `application/merge-patch+json` media types, filter and pagination query parameters, `properties[]` sparse fieldsets, `Link`, `Deprecation`, and `Sunset` headers, and `401` and `403` responses on secured operations.
+- Component schemas for `{ShortName}.jsonld`, `{ShortName}Write`, `{ShortName}Patch`, `HydraCollection.{ShortName}` (pruned automatically when no operation uses a write, patch, or collection schema), group-scoped DTO schemas, `#[derive(ApiDto)]` custom operation schemas, `HydraEntrypoint`, `HydraPartialCollectionView`, `HydraIriTemplate`, `HydraIriTemplateMapping`, `HydraError`, and `HydraConstraintViolation`.
+- Doc-comment descriptions and `#[api(example = "...")]` values on resources, fields, and `ApiDto` structs.
+- Automatic OpenAPI `security` requirements on every operation whose `SecurityExpr` requires authentication, alongside `401` and `403` error responses.
+- Path items for the Hydra Entrypoint and every resource operation, subresource, and custom operation, including `application/ld+json` and `application/merge-patch+json` media types, filter and pagination query parameters, `properties[]` sparse fieldsets, and `Link`, `Deprecation`, and `Sunset` headers.
 
-Call `built.openapi()` on `BuiltApp` to access the `Option<&utoipa::openapi::OpenApi>` struct in Rust.
+Use `App::customize_openapi(|doc| ...)` to attach extra paths (such as `/health`) or vendor extensions (`x-tagGroups`, `x-logo`) to both `/api/docs.json` and `BuiltApp::manifest()`. Call `built.openapi()` on `BuiltApp` to access the `Option<&utoipa::openapi::OpenApi>` struct in Rust.
 
 ## JSON Schema Draft 2020-12 endpoints
 
@@ -81,9 +97,9 @@ Interactive API explorers sit behind opt-in Cargo features on `veyrheim` so prod
 
 | Cargo feature | `App` method | Route (with `.prefix("/api")`) | Notes |
 | --- | --- | --- | --- |
-| `swagger-ui` | `App::docs("/docs")` | `GET /api/docs` | Serves Swagger UI alongside `GET /api/docs.json`. Without `swagger-ui`, `.docs("/docs")` serves only `/api/docs.json`. |
-| `redoc` | `App::redoc("/redoc")` | `GET /api/redoc` | Mounts ReDoc 3.x via its standalone ES module bundle. |
-| `scalar` | `App::scalar("/scalar")` | `GET /api/scalar` | Mounts the Scalar interactive API reference. |
+| `swagger-ui` | `App::docs("/docs")` | `GET /api/docs` | Serves Swagger UI (with `persistAuthorization`, `filter`, and `tryItOutEnabled` enabled by default) alongside `GET /api/docs.json`. Without `swagger-ui`, `.docs("/docs")` serves only `/api/docs.json`. |
+| `redoc` | `App::redoc("/redoc")` | `GET /api/redoc` | Mounts ReDoc 3.x via its standalone ES module bundle using `OpenApiInfo::title` in `<title>`. |
+| `scalar` | `App::scalar("/scalar")` | `GET /api/scalar` | Mounts the Scalar interactive API reference. Pass `App::scalar_html(html)` to provide a custom branded Scalar page. |
 
 Enable the UI features you need in `Cargo.toml`.
 

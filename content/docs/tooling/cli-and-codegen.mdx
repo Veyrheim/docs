@@ -92,6 +92,7 @@ veyrheim new acme-api --db mysql
 - `--db <backend>` selects the database backend (`sqlite`, `postgres`, or `mysql`). Defaults to `sqlite`.
 - `--port <port>` sets the default HTTP port in `src/main.rs` and `.env`. Defaults to `3000`.
 - `--resource <Name>` optionally generates a starter resource slice and initial SQL migration. Omitted by default.
+- `--veyrheim-path <path>` points `veyrheim` and `veyrheim-test` dependencies in `Cargo.toml` at a local framework `crates/` directory instead of crates.io.
 - `--force` overwrites existing files.
 
 Every generated project includes `dotenvy` and `sea-orm` with the matching SQLx driver (`sqlx-sqlite`, `sqlx-postgres`, or `sqlx-mysql`), writes `DATABASE_URL` into `.env` and `.env.example`, creates `seeds/.gitkeep`, and generates a `tests/api_test.rs` suite that connects to a temporary `.sqlite` file on SQLite or `TEST_DATABASE_URL` and `DATABASE_URL` on PostgreSQL and MySQL rather than an in-memory database. When `--db` is `postgres` or `mysql`, `veyrheim new` also generates a `compose.yaml` using `postgres:17` or `mysql:8.4` with credentials, database name, and port matching `.env` and `.env.example`. When `--resource <Name>` is omitted, `migrations/` contains `.gitkeep`. When `--resource <Name>` is passed, `veyrheim new` also generates `migrations/0001_create_<plural_resource>.sql` with dialect-specific UUID primary keys (`TEXT` on SQLite, `UUID` on PostgreSQL, `BINARY(16)` on MySQL).
@@ -242,35 +243,28 @@ Every `make:*` command also accepts its kebab-case alias (for example `make-reso
 
 ### Vertical resource slice example
 
-`make:resource` keeps the pure API contract in `src/<snake>/mod.rs` with zero persistence attributes and generates explicit providers and processors in dedicated submodules:
+`make:resource` keeps the pure API contract in `src/<snake>/mod.rs` with zero persistence attributes and generates a three-file slice wired to `OrmProvider<R>` and `OrmProcessor<R>`:
 
 ```bash title="Generate an ORM resource slice" lineNumbers
-# ORM vertical slice with entity, mapper, providers, and processors
+# ORM vertical slice with pure contract, SeaORM entity, and OrmResource/OrmMutableResource mapper
 veyrheim make:resource Article \
   --operations get,get_collection,post,patch,delete \
   --fields "title:String,views:i32,summary:Option<String>" \
   --security "is_granted('ROLE_USER')"
 ```
 
-`make:resource` and `make:entity` always generate time-ordered UUID v7 primary keys with an `id: Uuid` field. Generated create processors assign new IDs with `Uuid::now_v7()`.
+`make:resource` and `make:entity` always generate time-ordered UUID v7 primary keys with an `id: Uuid` field. Generated `OrmMutableResource::into_create_model` implementations assign new IDs with `Uuid::now_v7()`.
 
-`make:resource` generates this directory layout:
+`make:resource` generates this three-file directory layout:
 
 ```text title="src/article/ layout" lineNumbers
 src/article/
-├── mod.rs                 # Pure #[derive(ApiResource)] contract
-├── entity/mod.rs          # SeaORM table model
-├── mapper/mod.rs          # Explicit Model to Article and ArticleFilterable to Column maps
-├── provider/
-│   ├── mod.rs
-│   ├── item.rs            # #[provider(db: DatabaseConnection)] ItemProvider
-│   └── collection.rs      # #[provider(db: DatabaseConnection)] CollectionProvider
-└── processor/
-    ├── mod.rs
-    ├── create.rs          # #[processor(db: DatabaseConnection)] POST processor (UUID v7)
-    ├── update.rs          # #[processor(db: DatabaseConnection)] PUT and PATCH processor
-    └── delete.rs          # #[processor(db: DatabaseConnection)] DELETE processor
+├── mod.rs         # Pure #[derive(ApiResource)] contract bound to OrmProvider<Article> and OrmProcessor<Article>
+├── entity/mod.rs  # SeaORM table model
+└── mapper/mod.rs  # Explicit to_article, article_column, OrmResource, and OrmMutableResource implementations
 ```
+
+Add `provider/` or `processor/` modules with `veyrheim make:provider` and `veyrheim make:processor` only when an operation needs custom queries, subresources, or multi-step workflows. `veyrheim make:dto` derives `ApiDto` automatically so generated DTOs emit typed OpenAPI 3.1 schemas and run `garde` validation.
 
 These examples cover other common generators:
 
@@ -365,8 +359,7 @@ The updater parses existing files with `syn` and appends only new items idempote
 
 - The `#[derive(ApiResource)]` struct in `src/<snake>/mod.rs`. The updater also inserts missing `chrono`, `rust_decimal::Decimal`, `uuid::Uuid`, `veyrheim::Iri`, and `veyrheim::Embedded` imports.
 - The SeaORM `DeriveEntityModel` entity in `src/<snake>/entity/mod.rs`, including `#[sea_orm(column_type = "...", unique)]` attributes, `chrono::NaiveTime` imports, automatic `Eq` removal when a float column is added, `belongs_to`, `has_many`, and `has_one` `Relation` variants, deduplicated `impl Related<...>` blocks, and consolidated inverse entity updates.
-- The mapper in `src/<snake>/mapper/mod.rs` (`to_<snake>()` and `<snake>_column()`).
-- The ORM create and update processors (`ActiveModel` `Set(...)` entries).
+- The mapper in `src/<snake>/mapper/mod.rs` (`to_<snake>()`, `<snake>_column()`, and `OrmMutableResource` `into_create_model` / `into_update_model` assignments, or legacy create/update processor files when present).
 
 ### Staged diff previews and follow-up actions
 
@@ -413,7 +406,7 @@ All `db:*` and database-connected `migrations:*` commands also accept `-p` or `-
 
 - `Uuid` maps to `TEXT` on SQLite, `UUID` on PostgreSQL, and `BINARY(16)` on MySQL.
 - `#[sea_orm(column_type = "String(StringLen::N(N))")]` maps to `VARCHAR(N)` on PostgreSQL and MySQL and `TEXT` on SQLite. `#[sea_orm(column_type = "Text")]` maps to `TEXT` on all backends.
-- `#[sea_orm(column_type = "Decimal(Some((p, s)))")]` maps to `DECIMAL(p, s)` on PostgreSQL and MySQL and `TEXT` on SQLite.
+- `#[sea_orm(column_type = "Decimal(Some((p, s)))")]` maps to `DECIMAL(p, s)` on PostgreSQL and MySQL and `REAL` on SQLite (matching `sea-query` and `sqlx-sqlite`).
 - `#[sea_orm(column_type = "JsonBinary")]` maps to `JSONB` on PostgreSQL, `JSON` on MySQL, and `TEXT` on SQLite. `#[sea_orm(column_type = "Json")]` maps to `JSON` on PostgreSQL and MySQL and `TEXT` on SQLite.
 - `NaiveTime` maps to `TIME` on PostgreSQL and MySQL and `TEXT` on SQLite. `Vec<String>` maps to `TEXT[]` on PostgreSQL. `u16`, `u32`, and `u64` map to `SMALLINT UNSIGNED`, `INT UNSIGNED`, and `BIGINT UNSIGNED` on MySQL.
 - `#[sea_orm(unique)]` emits `UNIQUE`, and multi-column primary keys emit a table-level `PRIMARY KEY (...)` clause.

@@ -13,18 +13,21 @@ Keeping all ten crates in one workspace ensures macro codegen, facade feature fl
 | --- | --- |
 | `veyrheim` | Facade crate re-exporting sub-crates behind Cargo feature flags (`http`, `openapi`, `swagger-ui`, `redoc`, `scalar`, `orm`, `cache`, `auto-discovery`, `test-utils`, `full`). |
 | `veyrheim-core` | Metadata types, `ItemProvider`, `CollectionProvider`, `Processor`, typed contexts, `Page<R>`, `Iri<T>`, `Embedded<T>`, `SecurityExpr`, `SecurityVoter`, `Authenticator`, `LifecycleHook`, `AppManifest`, errors, and filters. Zero HTTP server or ORM dependencies. |
-| `veyrheim-macros` | `#[derive(ApiResource)]`, `#[provider(...)]`, and `#[processor(...)]` procedural macros with spanned compile-time diagnostics. |
+| `veyrheim-macros` | `#[derive(ApiResource)]`, `#[derive(ApiDto)]`, `#[provider(...)]`, and `#[processor(...)]` procedural macros with spanned compile-time diagnostics. |
 | `veyrheim-jsonld` | JSON-LD and Hydra serialization, external and inline `@context`, collections, `hydra:view`, `hydra:search`, Entrypoint, `hydra:ApiDocumentation`, and error documents. |
-| `veyrheim-openapi` | OpenAPI 3.1 document generation and standalone JSON Schema Draft 2020-12 builders. |
-| `veyrheim-http` | HTTP router, `App` builder, `App::prefix`, content negotiation, startup `StateRegistry` validation, decorators, `BuiltApp::handle_cli_hook()`, and Criterion benchmarks. |
-| `veyrheim-orm` | Reusable SeaORM query helpers (`apply_filters`, `apply_order`, `paginate`, `paginate_cursor`, `ensure_iri_exists`, and `OrmResultExt`). |
+| `veyrheim-openapi` | OpenAPI 3.1 document generation (`servers`, `tags`, auto operation security, `ApiDto` refs, group schemas) and standalone JSON Schema Draft 2020-12 builders. |
+| `veyrheim-http` | HTTP router, `App` builder, `App::prefix`, `App::customize_openapi`, `App::scalar_html`, content negotiation, startup `StateRegistry` validation, decorators, `BuiltApp::handle_cli_hook()`, and Criterion benchmarks. |
+| `veyrheim-orm` | Generic `OrmResource`/`OrmMutableResource`/`OrmProvider`/`OrmProcessor` handlers, `connect()`, typed `DbErr::sql_err()` HTTP `409`/`422` mapping, and query helpers (`apply_filters`, `apply_order`, `paginate`, `paginate_cursor`, `ensure_iri_exists`, and `OrmResultExt`). |
 | `veyrheim-cache` | RFC 9110 HTTP caching (strong SHA-256 `ETag`, `304`, `Cache-Control`, `Vary`, `Last-Modified` helpers, `Cache-Tags`) and IRI invalidation (`VarnishBanPurger`, `InMemoryCachePurger`). |
 | `veyrheim-test` | In-process `TestClient`, JSON-LD, Hydra, and JSON Schema assertions, plus `InMemoryStore` and `StaticFixtureProvider` fakes. |
 | `veyrheim-cli` | Project scaffolding, built-in hot-reload dev server, 3-tier app inspection, 13 `make:*` generators, SQL migrations, and OpenAPI 3.1 TypeScript SDK generation. |
 
-## Reference example
+## Reference examples
 
-[`examples/bookstore`](https://github.com/Veyrheim/veyrheim/tree/main/examples/bookstore) is the single private (`publish = false`) reference API in the workspace. It reads `DATABASE_URL` from `.env`, supports file-backed SQLite, PostgreSQL, and MySQL from one codebase, and runs its integration test suite across all three databases. Alongside SeaORM resources (`Author`, `Book`, and `Review`), it includes a non-SQL `FeaturedQuote` provider, a zero-config `BookStatus` enum resource, JWT authentication, and HTTP caching.
+The workspace ships two private (`publish = false`) end-to-end reference APIs verified on every `make ci` run:
+
+- [`examples/bookstore`](https://github.com/Veyrheim/veyrheim/tree/main/examples/bookstore) reads `DATABASE_URL` from `.env`, supports file-backed SQLite, PostgreSQL, and MySQL from one codebase, and runs its integration test suite across all three databases. Alongside SeaORM resources (`Author`, `Book`, and `Review`), it includes a non-SQL `FeaturedQuote` provider, a zero-config `BookStatus` enum resource, JWT authentication, and HTTP caching.
+- [`examples/korsholm-api`](https://github.com/Veyrheim/veyrheim/tree/main/examples/korsholm-api) is a 14-resource clothing e-commerce API scaffolded end-to-end with `veyrheim-cli`. It demonstrates 3-file `OrmProvider`/`OrmProcessor` slices, Argon2id + HS256 JWT authentication, `OwnershipVoter` isolation, transactional checkout and cancellation with inventory restoration, promo validation, verified-purchase reviews, customized OpenAPI 3.1 (`App::customize_openapi`, `App::scalar_html`), SQL migrations and seeds, and a generated TypeScript SDK.
 
 ## Bookstore vertical-slice layout
 
@@ -149,7 +152,7 @@ veyrheim debug:state --format json
 
 <Cards>
   <Card title="Architecture Decision Records" href="/docs/architecture/adrs">
-    Read the seven accepted ADRs covering core traits, negotiation, validation, security, caching, and CLI design.
+    Read the eight accepted ADRs covering core traits, negotiation, validation, security, caching, CLI design, ApiDto, and generic ORM handlers.
   </Card>
   <Card title="Project structure" href="/docs/project-structure">
     Follow the recommended module layout when creating your own Veyrheim service.

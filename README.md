@@ -39,7 +39,7 @@ This site uses Next.js static export (`output: 'export'` in `next.config.mjs`) a
 
 ## Related repositories
 
-- [Veyrheim/veyrheim](https://github.com/Veyrheim/veyrheim) holds the Rust Cargo workspace, `examples/bookstore`, and `docs/adr`.
+- [Veyrheim/veyrheim](https://github.com/Veyrheim/veyrheim) holds the Rust Cargo workspace, `examples/bookstore`, `examples/korsholm-api`, and `docs/adr`.
 - [Veyrheim/brand](https://github.com/Veyrheim/brand) holds the Bindrune Shield logos, PNG exports, and design tokens.
 
 ## License

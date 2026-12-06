@@ -58,7 +58,7 @@ In the payload above, `price` updates to `14.99`, `summary` clears to `None`, an
 
 ## Custom operations with typed DTOs
 
-Use `custom(...)` for actions that do not fit standard CRUD routes. Pair `input = ...` and `output = ...` with any `custom(...)`, `post(...)`, `put(...)`, or `patch(...)` operation to accept and return dedicated Serde DTOs instead of the resource struct:
+Use `custom(...)` for actions that do not fit standard CRUD routes. Pair `input = ...` and `output = ...` with any `custom(...)`, `post(...)`, `put(...)`, or `patch(...)` operation to accept and return dedicated Serde DTOs instead of the resource struct. Deriving `ApiDto` on those DTOs automatically emits typed OpenAPI 3.1 schemas and executes `garde` validation (`422 ConstraintViolation`) before the processor runs. Custom `GET` and `DELETE` operations can declare `output = ...` with no `input` to skip request-body parsing while still documenting typed responses:
 
 ```rust title="src/book/mod.rs" lineNumbers
 custom(
@@ -69,9 +69,11 @@ custom(
     processor = ApplyBookDiscountProcessor,
     input = DiscountInput,
     output = DiscountOutput,
+    tag = "Catalog",
     security = "is_granted('ROLE_ADMIN')",
     security_message = "Administrator role required to apply catalog discounts.",
     summary = "Apply a percentage discount to a book (ROLE_ADMIN)",
+    description = "Applies a bounded percentage discount and persists the updated price.",
     status = 200,
 ),
 ```

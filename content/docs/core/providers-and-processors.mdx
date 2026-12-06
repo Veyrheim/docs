@@ -199,17 +199,68 @@ Manual registration takes precedence over `#[provider(...)]` and `#[processor(..
 `App::build()` resolves every provider and processor once, checks for any missing state or handler bindings, and freezes the resolved `Arc` handles directly into Axum route handlers. HTTP requests never look up types in a runtime container.
 </Callout>
 
+## Generic ORM handlers (`OrmProvider` and `OrmProcessor`)
+
+For standard SeaORM-backed CRUD resources, implement `OrmResource` and `OrmMutableResource` in `src/<resource>/mapper/mod.rs` and bind your resource directly to `veyrheim::orm::OrmProvider<R>` and `veyrheim::orm::OrmProcessor<R>` instead of writing five boilerplate handler files:
+
+```rust title="src/category/mod.rs" lineNumbers
+use veyrheim::ApiResource;
+use veyrheim::orm::{OrmProcessor, OrmProvider};
+
+#[derive(ApiResource, garde::Validate, Default, Clone, Debug)]
+#[api(
+    short_name = "Category",
+    path = "/api/categories",
+    provider = OrmProvider<Category>,
+    processor = OrmProcessor<Category>,
+    operations(get, get_collection, post, put, patch, delete),
+)]
+pub struct Category { /* ... */ }
+```
+
+```rust title="src/category/mapper/mod.rs" lineNumbers
+use sea_orm::ActiveValue::Set;
+use uuid::Uuid;
+use veyrheim::ApiError;
+use veyrheim::orm::{OrmMutableResource, OrmResource};
+
+impl OrmResource for Category {
+    type Entity = entity::Entity;
+    type FilterColumn = entity::Column;
+
+    fn column(prop: CategoryFilterable) -> entity::Column {
+        category_column(prop)
+    }
+
+    fn from_model(model: entity::Model) -> Self {
+        to_category(model)
+    }
+}
+
+impl OrmMutableResource for Category {
+    fn into_create_model(self) -> Result<entity::ActiveModel, ApiError> { /* ... */ }
+    fn into_update_model(self, id: Uuid) -> Result<entity::ActiveModel, ApiError> { /* ... */ }
+}
+```
+
+When only some operations need custom behavior, mix individual handlers (`OrmItemProvider<R>`, `OrmCollectionProvider<R>`, `OrmCreateProcessor<R>`, `OrmUpdateProcessor<R>`, `OrmDeleteProcessor<R>`) with your custom `#[provider]` or `#[processor]` types. Use `veyrheim::orm::connect(database_url)` (or `connect_from_env()`) to validate file-backed SQLite, PostgreSQL, or MySQL/MariaDB URLs and open a SeaORM `DatabaseConnection`.
+
+<Callout title="OrmResource::base_query scopes collections only" type="warn">
+Override `OrmResource::base_query` to attach joins, default scopes, or collection-level ownership filters on `GET /collection`. Single-item operations (`GET /{id}`, `PUT /{id}`, `PATCH /{id}`, `DELETE /{id}`) load via `Entity::find_by_id` and do not invoke `base_query`; always enforce item-level access control with operation `security` expressions and a `SecurityVoter`, or a custom `ItemProvider`.
+</Callout>
+
 ## Mapping ORM errors and models
 
 Keep row-to-resource conversion functions in `src/<resource>/mapper/mod.rs` and convert `sea_orm::DbErr` values with `veyrheim::orm::OrmResultExt` (`.into_api_error()`):
 
-| `sea_orm::DbErr` variant | HTTP status in `ApiError` |
+| `sea_orm::DbErr` condition | HTTP status in `ApiError` |
 | --- | --- |
 | `DbErr::RecordNotFound` or `DbErr::RecordNotUpdated` | `404 Not Found` |
-| `DbErr::RecordNotInserted` | `409 Conflict` |
+| `DbErr::RecordNotInserted`, unique or foreign-key violations (`DbErr::sql_err()`), or SQLite lock contention | `409 Conflict` |
+| `NOT NULL` or `CHECK` SQL constraint violations | `422 Unprocessable Entity` |
 | `DbErr::AccessDenied` | `403 Forbidden` |
 | `DbErr::Type` or `DbErr::Json` | `400 Bad Request` |
-| All other `DbErr` variants | `500 Internal Server Error` |
+| All other `DbErr` variants | `500 Internal Server Error` (raw SQL redacted) |
 
 You can also return domain-specific `ApiError` values directly from any provider or processor, such as `ApiError::conflict("ISBN already exists.")` or `ApiError::custom(StatusCode::CONFLICT, "Duplicate ISBN", "...")`.
 

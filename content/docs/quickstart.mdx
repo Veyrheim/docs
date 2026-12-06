@@ -19,7 +19,7 @@ veyrheim migrations:migrate
 
 To use PostgreSQL or MySQL instead, pass `--db postgres` or `--db mysql` to `veyrheim new` and run `docker compose up -d --wait` before `veyrheim migrations:diff`.
 
-`veyrheim make:resource Book` creates the `src/book/` vertical slice with a time-ordered UUID v7 primary key (`id: Uuid`, assigned via `Uuid::now_v7()`), a SeaORM entity, an exhaustive column mapper, providers, and processors, and wires `Book` into `src/lib.rs`. `veyrheim migrations:diff` writes the SQL table creation script under `migrations/`, and `veyrheim migrations:migrate` creates `bookstore_api.sqlite` and applies it.
+`veyrheim make:resource Book` creates a three-file `src/book/` vertical slice (`mod.rs`, `entity/mod.rs`, `mapper/mod.rs`) with a time-ordered UUID v7 primary key (`id: Uuid`, assigned via `Uuid::now_v7()`), a SeaORM entity, an `OrmResource`/`OrmMutableResource` mapper bound to `OrmProvider<Book>` and `OrmProcessor<Book>`, and wires `Book` into `src/lib.rs`. `veyrheim migrations:diff` writes the SQL table creation script under `migrations/`, and `veyrheim migrations:migrate` creates `bookstore_api.sqlite` and applies it.
 
 ## 2. Declare the API resource contract
 

@@ -37,7 +37,7 @@ Using `--db sqlite` (the default) omits `compose.yaml`. Using `--db mysql` gener
 
 ## Adding a resource slice
 
-Running `veyrheim make:resource Product --fields "name:String,stock:i32"` creates `src/product/` and automatically wires `pub mod product;` and `.resource::<Product>()` into `src/lib.rs`:
+Running `veyrheim make:resource Product --fields "name:String,stock:i32"` creates a lean three-file `src/product/` slice backed by `OrmProvider<Product>` and `OrmProcessor<Product>` and automatically wires `pub mod product;` and `.resource::<Product>()` into `src/lib.rs`:
 
 <Files>
   <Folder name="src/product" defaultOpen>
@@ -48,17 +48,6 @@ Running `veyrheim make:resource Product --fields "name:String,stock:i32"` create
     <Folder name="mapper">
       <File name="mod.rs" />
     </Folder>
-    <Folder name="provider" defaultOpen>
-      <File name="mod.rs" />
-      <File name="item.rs" />
-      <File name="collection.rs" />
-    </Folder>
-    <Folder name="processor" defaultOpen>
-      <File name="mod.rs" />
-      <File name="create.rs" />
-      <File name="update.rs" />
-      <File name="delete.rs" />
-    </Folder>
   </Folder>
 </Files>
 
@@ -66,13 +55,12 @@ Running `veyrheim make:resource Product --fields "name:String,stock:i32"` create
 
 Keeping each resource in its own module tree keeps persistence boundaries visible at the filesystem level:
 
-- **`src/<resource>/mod.rs`** defines the `#[derive(ApiResource)]` struct, its `#[api(...)]` attributes, and its `#[garde(...)]` rules. It never imports database tables or column enums.
+- **`src/<resource>/mod.rs`** defines the `#[derive(ApiResource)]` struct, its `#[api(...)]` attributes, and its `#[garde(...)]` rules. It never imports database tables or column enums. Standard CRUD operations bind to `OrmProvider<Product>` and `OrmProcessor<Product>`.
 - **`src/<resource>/entity/mod.rs`** holds the SeaORM `DeriveEntityModel` row model and table relations. You can rename database columns or split tables here without changing the public API struct.
-- **`src/<resource>/mapper/mod.rs`** translates rows into API resources (`to_product`) and maps `{Resource}Filterable` enum variants to SeaORM columns (`product_column`).
-- **`src/<resource>/provider/`** implements `ItemProvider` (`item.rs`), `CollectionProvider` (`collection.rs`), and any subresource providers (such as `author_books.rs`).
-- **`src/<resource>/processor/`** implements `Processor` for `create.rs`, `update.rs`, `delete.rs`, and any custom actions (such as `discount.rs`).
+- **`src/<resource>/mapper/mod.rs`** implements `OrmResource` and `OrmMutableResource`: it translates rows into API resources (`to_product`), maps `{Resource}Filterable` variants to SeaORM columns (`product_column`), optionally customizes collection `base_query`, and builds SeaORM `ActiveModel` values for `POST`/`PUT`/`PATCH`.
+- **`src/<resource>/provider/` and `src/<resource>/processor/` (optional)** are added with `veyrheim make:provider` or `veyrheim make:processor` only when an operation needs custom subresources, transactions, domain workflows, or non-SQL logic (such as `examples/korsholm-api/src/order/workflow.rs` or `examples/bookstore/src/book/processor/discount.rs`).
 
-Non-SQL resources drop `entity/` and `mapper/` completely. In the Bookstore example, `src/quote/` contains only `mod.rs` and `provider/mod.rs`, while the read-only `BookStatus` enum in `src/status/mod.rs` is a single 20-line file with no providers or processors.
+Non-SQL resources drop `entity/` and `mapper/` completely. In the Bookstore example, `src/quote/` contains only `mod.rs` and `provider/mod.rs`, while read-only enum resources (`BookStatus`, `OrderStatus`, `ClothingSize`) need only a single file with no providers or processors.
 
 ## Application entry points
 

@@ -80,7 +80,8 @@ You can configure resource metadata, defaults, filters, caching, and security in
 | `short_name = "Book"` | Public resource name in JSON-LD `@context`, Hydra docs, and OpenAPI. Defaults to the Rust struct name. |
 | `path = "/api/books"` | Base route for the collection and canonical IRIs. Required and must start with `/`. |
 | `types = ["https://schema.org/Book"]` | One or more JSON-LD `@type` IRIs emitted on serialized items and in Hydra documentation. |
-| `description = "..."` | Human-readable class description for OpenAPI 3.1 and `hydra:ApiDocumentation`. |
+| `description = "..."` | Human-readable class description for OpenAPI 3.1 and `hydra:ApiDocumentation`. Falls back to the struct's Rust `///` doc comments when omitted. |
+| `tag = "Catalog"` | Overrides the OpenAPI tag grouping operations for this resource (defaults to `short_name`). |
 | `name_converter = "camel_case"` | Serialized property casing (`"snake_case"` default or `"camel_case"`). |
 | `property_filter` | Enables sparse fieldsets via `?properties[]=title&properties[]=price`. |
 | `max_depth = 1` | Maximum nesting depth for `Embedded<T>` relations before compacting deeper objects to `@id` IRI strings. |
@@ -113,6 +114,7 @@ Annotate each field you want exposed on the API contract with `#[api(...)]`:
 | `groups(read = [...], write = [...])` | Assigns the field to named normalization and denormalization groups. |
 | `max_depth = 1` | Overrides `Embedded<T>` serialization depth for this relation field. |
 | `security = "..."` | Redacts the property from JSON-LD responses unless the expression evaluates to `true`. |
+| `example = "..."` | Emits an OpenAPI 3.1 / JSON Schema `examples` value on the property schema. Rust `///` doc comments on fields automatically populate property `description`. |
 
 Fields without `read`, `write`, or `groups(...)` stay private to your Rust struct and never appear in serialized responses or write DTOs.
 
@@ -195,6 +197,42 @@ pub struct Article {
 ```
 
 For each operation with `normalization_groups` or `denormalization_groups`, `#[derive(ApiResource)]` generates a dedicated typed DTO struct at compile time instead of mutating `serde_json::Value` maps at runtime.
+
+## Custom operation DTOs with `#[derive(ApiDto)]`
+
+Derive `ApiDto` on custom operation `input` and `output` structs so Veyrheim emits typed OpenAPI 3.1 component schemas and automatically runs `garde` validation (`422 ConstraintViolation`) before your processor runs:
+
+```rust title="src/user/auth.rs" lineNumbers
+use serde::{Deserialize, Serialize};
+use veyrheim::ApiDto;
+
+/// Customer login request payload.
+#[derive(Debug, Clone, Deserialize, garde::Validate, ApiDto)]
+#[garde(allow_unvalidated)]
+pub struct LoginInput {
+    /// Registered customer email address.
+    #[api(example = "claire.lindqvist@example.com")]
+    #[garde(email)]
+    pub email: String,
+
+    /// Account password.
+    #[api(example = "YourStrongPassword2026!")]
+    #[garde(length(min = 8, max = 128))]
+    pub password: String,
+}
+
+/// Issued bearer token response.
+#[derive(Debug, Clone, Serialize, ApiDto)]
+pub struct AuthSession {
+    /// Signed HS256 JWT bearer token.
+    pub access_token: String,
+    /// Token scheme (`Bearer`).
+    #[api(example = "Bearer")]
+    pub token_type: String,
+}
+```
+
+Plain Serde structs without `ApiDto` remain supported for backward compatibility; deriving `ApiDto` opts a DTO into typed OpenAPI component schemas (`#/components/schemas/LoginInput`) and automatic validation.
 
 ## Zero-config enum resources
 
