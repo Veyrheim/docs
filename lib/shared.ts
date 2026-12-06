@@ -25,11 +25,11 @@ export interface ReleaseInfo {
 }
 
 export const latestRelease: ReleaseInfo = {
-  version: '0.2.0',
-  tag: 'v0.2.0',
-  cliVersion: '0.2.0',
-  cliTag: 'cli-v0.2.0',
-  releaseUrl: `https://github.com/${frameworkGitConfig.user}/${frameworkGitConfig.repo}/releases/tag/v0.2.0`,
+  version: '0.3.0',
+  tag: 'v0.3.0',
+  cliVersion: '0.3.0',
+  cliTag: 'cli-v0.3.0',
+  releaseUrl: `https://github.com/${frameworkGitConfig.user}/${frameworkGitConfig.repo}/releases/tag/v0.3.0`,
 };
 
 const getImageUrl = createGetUrl(docsImageRoute);

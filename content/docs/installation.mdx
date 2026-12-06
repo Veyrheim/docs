@@ -95,11 +95,11 @@ tokio = { version = "1", features = ["macros", "rt-multi-thread", "net"] }
 tracing = "0.1"
 tracing-subscriber = { version = "0.3", features = ["env-filter"] }
 uuid = { version = "1", features = ["serde", "v7"] }
-veyrheim = { version = "0.2", features = ["openapi", "swagger-ui", "redoc", "scalar", "orm"] }
+veyrheim = { version = "0.3", features = ["openapi", "swagger-ui", "redoc", "scalar", "orm"] }
 
 [dev-dependencies]
 serde_json = "1"
-veyrheim-test = "0.2"
+veyrheim-test = "0.3"
 ```
 
 ```toml tab="PostgreSQL" title="Cargo.toml" lineNumbers
@@ -119,11 +119,11 @@ tokio = { version = "1", features = ["macros", "rt-multi-thread", "net"] }
 tracing = "0.1"
 tracing-subscriber = { version = "0.3", features = ["env-filter"] }
 uuid = { version = "1", features = ["serde", "v7"] }
-veyrheim = { version = "0.2", features = ["openapi", "swagger-ui", "redoc", "scalar", "orm"] }
+veyrheim = { version = "0.3", features = ["openapi", "swagger-ui", "redoc", "scalar", "orm"] }
 
 [dev-dependencies]
 serde_json = "1"
-veyrheim-test = "0.2"
+veyrheim-test = "0.3"
 ```
 
 ```toml tab="MySQL" title="Cargo.toml" lineNumbers
@@ -143,11 +143,11 @@ tokio = { version = "1", features = ["macros", "rt-multi-thread", "net"] }
 tracing = "0.1"
 tracing-subscriber = { version = "0.3", features = ["env-filter"] }
 uuid = { version = "1", features = ["serde", "v7"] }
-veyrheim = { version = "0.2", features = ["openapi", "swagger-ui", "redoc", "scalar", "orm"] }
+veyrheim = { version = "0.3", features = ["openapi", "swagger-ui", "redoc", "scalar", "orm"] }
 
 [dev-dependencies]
 serde_json = "1"
-veyrheim-test = "0.2"
+veyrheim-test = "0.3"
 ```
 
 If your resources use `DateTime<Utc>` or `Decimal`, add `chrono` and `rust_decimal` along with `"with-chrono"` and `"with-rust_decimal"` on `sea-orm`.
@@ -170,7 +170,7 @@ The `veyrheim` facade crate enables `["http", "openapi"]` by default. Enable add
 | `full` | No | All framework crates (`http`, `openapi`, `swagger-ui`, `redoc`, `scalar`, `orm`, `cache`, `auto-discovery`), excluding `test-utils`. |
 
 <Callout title="Keep test-utils in dev-dependencies" type="info">
-Prefer adding `veyrheim-test = "0.2"` under `[dev-dependencies]` rather than enabling `test-utils` in `[dependencies]`, so test assertions stay out of production release binaries.
+Prefer adding `veyrheim-test = "0.3"` under `[dev-dependencies]` rather than enabling `test-utils` in `[dependencies]`, so test assertions stay out of production release binaries.
 </Callout>
 
 ## Next steps
