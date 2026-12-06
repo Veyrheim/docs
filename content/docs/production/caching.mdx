@@ -12,10 +12,10 @@ Add `cache` for HTTP headers (`ETag`, `304`, `Cache-Control`, `Vary`, `Cache-Tag
 ```toml title="Cargo.toml" lineNumbers
 [dependencies]
 # Pure-Rust HTTP caching and InMemoryCachePurger (zero reqwest/TLS dependencies)
-veyrheim = { version = "0.6", features = ["cache"] }
+veyrheim = { version = "0.7", features = ["cache"] }
 
 # Or include VarnishBanPurger for Varnish / Souin HTTP BAN purging
-# veyrheim = { version = "0.6", features = ["varnish"] }
+# veyrheim = { version = "0.7", features = ["varnish"] }
 ```
 
 With `cache` enabled, `veyrheim::cache` exports `InMemoryCachePurger`, `CachePurger`, `InvalidatingProcessorDecorator`, and the RFC 9110 header helpers. Enabling `varnish` additionally exports `VarnishBanPurger`, `DEFAULT_BAN_HEADER`, and `CacheError::Transport`.
