@@ -9,7 +9,7 @@ Veyrheim owns HTTP negotiation, path parsing, query filtering, validation, secur
 
 Every operation delegates to one of three traits in `veyrheim`:
 
-```rust title="veyrheim-core/src/state.rs" lineNumbers
+```rust title="crates/veyrheim/src/core/state.rs" lineNumbers
 pub trait ItemProvider<R: ApiResource, V: UriVariables = <R as ApiResource>::UriVariables>:
     Send + Sync + 'static
 {
@@ -266,7 +266,7 @@ You can also return domain-specific `ApiError` values directly from any provider
 
 ## Non-SQL providers
 
-Because `veyrheim-core` has no database dependency, providers work with static catalogs, in-memory stores, Redis, files, or upstream HTTP services. Here is the non-SQL `FeaturedQuote` resource from `examples/bookstore/`:
+Because `veyrheim::core` has no database dependency, providers work with static catalogs, in-memory stores, Redis, files, or upstream HTTP services. Here is a non-SQL `FeaturedQuote` resource:
 
 ```rust title="src/quote/provider/mod.rs" lineNumbers
 use std::future::Future;

@@ -71,7 +71,7 @@ Use `new`, `serve`, `build`, and `start` to create, run, compile, and launch a V
 
 ### `veyrheim new`
 
-`veyrheim new` creates a project wired with `BuiltApp::handle_cli_hook()`, OpenAPI 3.1, Swagger UI (`/docs`), ReDoc (`/redoc`), Scalar (`/scalar`), `.env`, `.env.example`, and a `veyrheim-test` integration test. By default, it creates an empty API with `migrations/.gitkeep` and `seeds/.gitkeep` ready for `veyrheim make:resource`.
+`veyrheim new` creates a project wired with `BuiltApp::handle_cli_hook()`, OpenAPI 3.1, Swagger UI (`/docs`), ReDoc (`/redoc`), Scalar (`/scalar`), `.env`, `.env.example`, and a `veyrheim::test` integration test. By default, it creates an empty API with `migrations/.gitkeep` and `seeds/.gitkeep` ready for `veyrheim make:resource`.
 
 Run `veyrheim new` without arguments in a terminal to use the interactive wizard for the project name, database backend (`sqlite`, `postgres`, or `mysql`), and default HTTP port. The wizard does not prompt for a starter resource. Pass flags directly to skip prompts:
 
@@ -92,7 +92,7 @@ veyrheim new acme-api --db mysql
 - `--db <backend>` selects the database backend (`sqlite`, `postgres`, or `mysql`). Defaults to `sqlite`.
 - `--port <port>` sets the default HTTP port in `src/main.rs` and `.env`. Defaults to `3000`.
 - `--resource <Name>` optionally generates a starter resource slice and initial SQL migration. Omitted by default.
-- `--veyrheim-path <path>` points `veyrheim` and `veyrheim-test` dependencies in `Cargo.toml` at a local framework `crates/` directory instead of crates.io.
+- `--veyrheim-path <path>` points the `veyrheim` dependencies in `Cargo.toml` at a local framework `crates/` directory instead of crates.io.
 - `--force` overwrites existing files.
 
 Every generated project includes `dotenvy` and `sea-orm` with the matching SQLx driver (`sqlx-sqlite`, `sqlx-postgres`, or `sqlx-mysql`), writes `DATABASE_URL` into `.env` and `.env.example`, creates `seeds/.gitkeep`, and generates a `tests/api_test.rs` suite that connects to a temporary `.sqlite` file on SQLite or `TEST_DATABASE_URL` and `DATABASE_URL` on PostgreSQL and MySQL rather than an in-memory database. When `--db` is `postgres` or `mysql`, `veyrheim new` also generates a `compose.yaml` using `postgres:17` or `mysql:8.4` with credentials, database name, and port matching `.env` and `.env.example`. When `--resource <Name>` is omitted, `migrations/` contains `.gitkeep`. When `--resource <Name>` is passed, `veyrheim new` also generates `migrations/0001_create_<plural_resource>.sql` with dialect-specific UUID primary keys (`TEXT` on SQLite, `UUID` on PostgreSQL, `BINARY(16)` on MySQL).
@@ -175,7 +175,7 @@ Inspection commands read an `AppManifest` through a three-tier pipeline:
 Projects created with `veyrheim new` already call `handle_cli_hook()`. In an existing project, add the hook check to `src/main.rs` right after you build `BuiltApp`:
 
 ```rust title="src/main.rs" lineNumbers
-let app = bookstore::build_app(&db)?;
+let app = my_api::build_app(db)?;
 if app.handle_cli_hook().await? {
     return Ok(());
 }
@@ -198,21 +198,21 @@ All introspection commands accept `--url <url>`, `-p` or `--package <name>`, `--
 | `veyrheim hydra:export` | `hydra-export`, `api:hydra:export` | Exports the Hydra `ApiDocumentation` JSON-LD document to stdout (`-o -`, default) or a file (`-o <path>`). Supports `--compact`. |
 | `veyrheim cache:purge <iris>...` | `cache-purge`, `cache:clear`, `cache-clear` | Purges one or more IRIs through the app's configured `CachePurger` via `handle_cli_hook()`, or sends a direct HTTP `BAN` request when `--url <proxy-url>` is passed (`--ban-header`, default `Veyrheim-Ban-Regex`). |
 
-These examples run the inspection commands against the workspace `bookstore` package:
+These examples run the inspection commands against the workspace `korsholm-api` package:
 
-```bash title="Inspect the bookstore package" lineNumbers
+```bash title="Inspect the korsholm-api package" lineNumbers
 # Inspect routes as JSON, excluding documentation endpoints
-veyrheim route:list -p bookstore --api-only --format json
+veyrheim route:list -p korsholm-api --api-only --format json
 
 # Check which handler serves a path and what parameters are extracted
-veyrheim route:match -p bookstore GET /api/books/019501a0-0000-7000-8000-000000000001
+veyrheim route:match -p korsholm-api GET /api/products/019501a0-0000-7000-8000-000000000001
 
 # Inspect security rules and container bindings
-veyrheim debug:security -p bookstore
-veyrheim debug:state -p bookstore
+veyrheim debug:security -p korsholm-api
+veyrheim debug:state -p korsholm-api
 
 # Purge two cached IRIs through Varnish directly
-veyrheim cache:purge /api/books /api/books/1 --url http://127.0.0.1:6081
+veyrheim cache:purge /api/products /api/products/1 --url http://127.0.0.1:6081
 ```
 
 ## Code generation
@@ -513,9 +513,9 @@ veyrheim completions zsh --static > ~/.zfunc/_veyrheim
 
 <Cards>
   <Card title="Quickstart" href="/docs/quickstart">
-    Walk through declaring a resource, writing providers and processors, and running the Bookstore API.
+    Walk through declaring a resource, writing providers and processors, and running the Korsholm e-commerce API.
   </Card>
-  <Card title="Testing with veyrheim-test" href="/docs/tooling/testing">
+  <Card title="Testing with veyrheim::test" href="/docs/tooling/testing">
     Exercise generated tests and JSON-LD pipelines in-process with TestClient.
   </Card>
   <Card title="OpenAPI, JSON Schema & UIs" href="/docs/hypermedia/openapi-and-uis">

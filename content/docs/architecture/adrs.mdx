@@ -1,6 +1,6 @@
 ---
 title: Architecture decision records
-description: Index of accepted Architecture Decision Records (ADR 0001 through ADR 0008) governing Veyrheim's core design.
+description: Index of accepted Architecture Decision Records (ADR 0001 through ADR 0009) governing Veyrheim's core design.
 ---
 
 Every foundational design choice in Veyrheim is recorded as an accepted Architecture Decision Record in [`docs/adr/`](https://github.com/Veyrheim/veyrheim/tree/main/docs/adr) inside the framework repository.
@@ -12,15 +12,16 @@ Every foundational design choice in Veyrheim is recorded as an accepted Architec
 | [ADR 0003](https://github.com/Veyrheim/veyrheim/blob/main/docs/adr/0003-validation-crate.md) | Validation engine | Selected `garde` behind Veyrheim's `ValidateResource` trait and lifetime-free `ValidationContext` to support per-operation validation groups without leaking validation crate types. |
 | [ADR 0004](https://github.com/Veyrheim/veyrheim/blob/main/docs/adr/0004-data-layer.md) | Data layer design | Exhaustive `{Resource}Filterable` enum mapped via `IntoSimpleExpr`. Route-validated `Iri<T>` (`400`) paired with explicit `ensure_iri_exists` (`422`). `Embedded<T>` with `max_depth`, typed subresource `UriVariables`, `PUT`, `name_converter`, named DTO groups, and field declaration order preservation. |
 | [ADR 0005](https://github.com/Veyrheim/veyrheim/blob/main/docs/adr/0005-extensibility-and-security.md) | Extensibility and security | Compile-time parsed `SecurityExpr` AST, typed `security_fn` guards, `SecurityVoter`, and pluggable `Authenticator`. Six `LifecycleHook` stages (`PreRead` through `PostProcess`), `App::decorate_*`, custom operations with typed `input` and `output` DTOs, unit-variant enum resources, `messenger` async dispatch (`202`), and opt-in `inventory` auto-discovery. |
-| [ADR 0006](https://github.com/Veyrheim/veyrheim/blob/main/docs/adr/0006-http-caching.md) | HTTP caching | `veyrheim-cache` provides zero-`unsafe` strong SHA-256 `ETag`, `If-None-Match` conditional `304`, `Cache-Control`, `Vary`, `Last-Modified` helpers, `Cache-Tags`, and `CachePurger` (`VarnishBanPurger` and `InMemoryCachePurger`). |
+| [ADR 0006](https://github.com/Veyrheim/veyrheim/blob/main/docs/adr/0006-http-caching.md) | HTTP caching | `veyrheim::cache` provides zero-`unsafe` strong SHA-256 `ETag`, `If-None-Match` conditional `304`, `Cache-Control`, `Vary`, `Last-Modified` helpers, `Cache-Tags`, and `CachePurger` (`InMemoryCachePurger` in pure-Rust `cache`, `VarnishBanPurger` in opt-in `varnish`). |
 | [ADR 0007](https://github.com/Veyrheim/veyrheim/blob/main/docs/adr/0007-cli-console-and-migrations.md) | CLI console, `AppManifest` introspection, SQL migrations, and interactive makers | `veyrheim-cli` console with 41 colon commands, kebab-case aliases, and colon-segment or prefix abbreviations. Three-tier `AppManifest` introspection (`BuiltApp::handle_cli_hook()`, live OpenAPI URL, static `syn` fallback) and `ProjectIndex` source scanning. Interactive `inquire` wizards across all 13 `make:*` generators, AST-based in-place updaters, staged diff previews, and idempotent `src/lib.rs` wiring. File-backed SQLite, PostgreSQL, and MySQL only, rejecting `:memory:`. Plain SQL migrations tracked in `_veyrheim_migrations` with FNV-1a checksums, SQLite `REAL` Decimal and MySQL `BINARY(16)` UUID mapping, built-in `notify` hot reload, dynamic `clap_complete` completions, and binary-only `cli-v*` GitHub Releases. |
 | [ADR 0008](https://github.com/Veyrheim/veyrheim/blob/main/docs/adr/0008-apidto-openapi-and-orm-handlers.md) | `ApiDto`, OpenAPI 3.1 customization, generic ORM handlers, and 3-file slices | `#[derive(ApiDto)]` with `DtoProbe` autoref detection for typed custom operation OpenAPI schemas and automatic `garde` validation. `OpenApiInfo` servers, tags, contact, license, auto security requirements, group schemas, `App::customize_openapi`, and `App::scalar_html`. Generic `OrmProvider<R>` and `OrmProcessor<R>` backed by `OrmResource`/`OrmMutableResource`, `veyrheim::orm::connect()`, typed `DbErr::sql_err()` HTTP `409`/`422` mapping, and 3-file `make:resource` scaffolding. |
+| [ADR 0009](https://github.com/Veyrheim/veyrheim/blob/main/docs/adr/0009-workspace-crate-consolidation.md) | Workspace crate consolidation, feature isolation, and cache split | Consolidated 10 crates into 3 (`veyrheim-macros`, `veyrheim`, private `veyrheim-cli`), reducing crates.io publishes from 9 to 2. Extracted zero-`utoipa` `veyrheim::schema`, split pure-Rust `cache` from `reqwest`-backed `varnish`, unified cache purger wrapping into `DecoratorRegistry`, split `http/app.rs` into `app.rs`, `docs.rs`, and `cli_hook.rs`, and unified `DATABASE_URL` parsing across `veyrheim::orm::connect` and `veyrheim-cli`. |
 
 ## Next steps
 
 <Cards>
   <Card title="Workspace overview" href="/docs/architecture/overview">
-    Explore the ten-crate workspace structure and the Bookstore vertical-slice layout.
+    Explore the three-crate workspace structure and the Korsholm API vertical-slice layout.
   </Card>
   <Card title="JSON-LD & Hydra" href="/docs/hypermedia/jsonld-and-hydra">
     See ADR 0002 in practice with strict content negotiation and Hydra discovery routes.

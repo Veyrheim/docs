@@ -233,7 +233,7 @@ export default async function HomePage() {
 
               <div className="mt-6 flex flex-col justify-between gap-3 border-t border-fd-border pt-5 text-xs text-fd-muted-foreground sm:flex-row sm:items-center">
                 <p>
-                  Measured with make bench (veyrheim-http/benches/http_overhead.rs) on Apple
+                  Measured with make bench (crates/veyrheim/benches/http_overhead.rs) on Apple
                   Silicon, rustc 1.100.1, release bench profile, in-memory store.
                 </p>
                 <Link

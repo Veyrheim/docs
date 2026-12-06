@@ -3,18 +3,22 @@ title: HTTP caching and invalidation
 description: Strong SHA-256 ETags, 304 Not Modified, Cache-Control, Vary, Last-Modified helpers, Cache-Tags, and IRI-based Varnish BAN invalidation.
 ---
 
-Veyrheim provides RFC 9110 HTTP caching and IRI-based reverse-proxy invalidation through the opt-in `cache` feature (`veyrheim-cache`). Your resource structs stay free of proxy URLs, cache client handles, and transport logic.
+Veyrheim provides RFC 9110 HTTP caching and IRI-based invalidation through two opt-in Cargo features: pure-Rust `cache` (zero `reqwest` dependency) and `varnish` (adds `reqwest` for `VarnishBanPurger`). Your resource structs stay free of proxy URLs, cache client handles, and transport logic.
 
-## Enabling the cache feature
+## Enabling the cache features
 
-Add the `cache` feature to `veyrheim` in `Cargo.toml`.
+Add `cache` for HTTP headers (`ETag`, `304`, `Cache-Control`, `Vary`, `Cache-Tags`) and `InMemoryCachePurger`, or add `varnish` (which implies `cache`) when you purge a Varnish or Souin reverse proxy over HTTP `BAN`.
 
 ```toml title="Cargo.toml" lineNumbers
 [dependencies]
+# Pure-Rust HTTP caching and InMemoryCachePurger (zero reqwest/TLS dependencies)
 veyrheim = { version = "0.5", features = ["cache"] }
+
+# Or include VarnishBanPurger for Varnish / Souin HTTP BAN purging
+# veyrheim = { version = "0.5", features = ["varnish"] }
 ```
 
-With `cache` enabled, `veyrheim::cache` re-exports `VarnishBanPurger`, `InMemoryCachePurger`, `CachePurger`, `InvalidatingProcessorDecorator`, and the RFC 9110 header helpers.
+With `cache` enabled, `veyrheim::cache` exports `InMemoryCachePurger`, `CachePurger`, `InvalidatingProcessorDecorator`, and the RFC 9110 header helpers. Enabling `varnish` additionally exports `VarnishBanPurger`, `DEFAULT_BAN_HEADER`, and `CacheError::Transport`.
 
 ## Declaring cache directives
 
@@ -30,7 +34,7 @@ Declare caching rules at three levels. Operation `cache(...)` overrides resource
 | `vary` | `&[&str]` | `Vary` header list (defaults to `["Accept", "Authorization"]`) |
 | `etag` | `bool` | Strong SHA-256 `ETag` and `If-None-Match` checks (defaults to `true`) |
 
-Here is the resource-level configuration from `examples/bookstore/src/book/mod.rs`.
+Here is an example resource-level configuration with `max_age`, `shared_max_age`, and strong ETags.
 
 ```rust title="src/book/mod.rs" lineNumbers
 #[derive(ApiResource, Default, Clone, Debug)]
@@ -91,7 +95,7 @@ On every `GET` item, collection, and subresource request that has an active `Cac
 3. **`Cache-Tags`.** Walks the serialized JSON-LD payload (`extract_cache_tags`) and emits a comma-separated list of every canonical collection `@id`, item `@id`, and relation IRI. Metadata routes (`/contexts/*`, `/docs*`, `/schemas/*`), `@context`, `hydra:view`, and `hydra:search` are excluded.
 4. **`Last-Modified` and `If-Modified-Since` helpers.** When custom handlers or middleware track timestamps, use `veyrheim::cache::format_http_date(timestamp)` to format RFC 9110 IMF-fixdate strings and `veyrheim::cache::is_not_modified_since(header, last_modified)` to evaluate conditional requests truncated to whole seconds.
 
-A `GET /api/books` response in the Bookstore example emits these headers.
+A `GET /api/books` response with these cache settings emits the following headers.
 
 ```http title="GET /api/books response headers" lineNumbers
 HTTP/1.1 200 OK
@@ -175,10 +179,10 @@ Use `InMemoryCachePurger` in tests and single-node apps to record every purged I
 ```rust title="tests/cache_test.rs" lineNumbers
 use serde_json::json;
 use veyrheim::cache::InMemoryCachePurger;
-use veyrheim_test::TestClient;
+use veyrheim::test::TestClient;
 
 let purger = InMemoryCachePurger::new();
-let app = bookstore::build_app_with_cache_purger(&db, secret, purger.clone())?;
+let app = my_api::build_app_with_cache_purger(db, purger.clone())?;
 let client = TestClient::from_app(app);
 
 let created = client
@@ -218,7 +222,7 @@ veyrheim cache:purge /api/books \
   <Card title="Lifecycle hooks, decorators & auto-discovery" href="/docs/production/extensibility">
     Learn how processor decoration wraps write pipelines at App::build().
   </Card>
-  <Card title="Testing with veyrheim-test" href="/docs/tooling/testing">
+  <Card title="Testing with veyrheim::test" href="/docs/tooling/testing">
     Assert ETag, Cache-Control, Vary, and 304 Not Modified responses in-process.
   </Card>
   <Card title="CLI & code generation" href="/docs/tooling/cli-and-codegen">

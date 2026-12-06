@@ -20,7 +20,7 @@ Implement `LifecycleHook` to observe or short-circuit every HTTP resource pipeli
 | `HookStage::PreProcess` | After validation and before invoking the `Processor`. |
 | `HookStage::PostProcess` | After the `Processor` succeeds and before serializing the HTTP response. |
 
-Here is the `TracingLifecycleHook` used in the Bookstore example (`examples/bookstore/src/auth/mod.rs`).
+Here is a `TracingLifecycleHook` example (see `examples/korsholm-api/src/audit_hook.rs` for the full e-commerce audit hook).
 
 ```rust title="src/auth/mod.rs" lineNumbers
 use std::future::Future;

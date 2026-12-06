@@ -99,7 +99,7 @@ veyrheim = { version = "0.5", features = ["openapi", "swagger-ui", "redoc", "sca
 
 [dev-dependencies]
 serde_json = "1"
-veyrheim-test = "0.5"
+veyrheim = { version = "0.5", features = ["test-utils"] }
 ```
 
 ```toml tab="PostgreSQL" title="Cargo.toml" lineNumbers
@@ -123,7 +123,7 @@ veyrheim = { version = "0.5", features = ["openapi", "swagger-ui", "redoc", "sca
 
 [dev-dependencies]
 serde_json = "1"
-veyrheim-test = "0.5"
+veyrheim = { version = "0.5", features = ["test-utils"] }
 ```
 
 ```toml tab="MySQL" title="Cargo.toml" lineNumbers
@@ -147,30 +147,32 @@ veyrheim = { version = "0.5", features = ["openapi", "swagger-ui", "redoc", "sca
 
 [dev-dependencies]
 serde_json = "1"
-veyrheim-test = "0.5"
+veyrheim = { version = "0.5", features = ["test-utils"] }
 ```
 
 If your resources use `DateTime<Utc>` or `Decimal`, add `chrono` and `rust_decimal` along with `"with-chrono"` and `"with-rust_decimal"` on `sea-orm`.
 
 ## Cargo feature flags
 
-The `veyrheim` facade crate enables `["http", "openapi"]` by default. Enable additional crates through Cargo feature flags:
+The `veyrheim` crate enables `["macros", "http", "openapi"]` by default, while `core`, `jsonld`, and standalone `schema` compile unconditionally with zero HTTP, OpenAPI, ORM, or `reqwest` dependencies. Enable additional modules through Cargo feature flags:
 
 | Feature | Default | Enables |
 | --- | --- | --- |
-| `http` | Yes | `veyrheim-http` transport layer, `App` builder, `BuildError`, and `BuiltApp`. |
-| `openapi` | Yes | `veyrheim-openapi` OpenAPI 3.1 and JSON Schema Draft 2020-12 endpoints. |
-| `swagger-ui` | No | Interactive Swagger UI mounted via `App::docs(...)` (implies `openapi`). |
-| `redoc` | No | Interactive ReDoc UI mounted via `App::redoc(...)` (implies `openapi`). |
-| `scalar` | No | Interactive Scalar UI mounted via `App::scalar(...)` (implies `openapi`). |
-| `orm` | No | `veyrheim-orm` query, pagination, IRI existence, and `DbErr` helpers. |
-| `cache` | No | `veyrheim-cache` HTTP `ETag`, `Cache-Control`, `Vary`, `Cache-Tags`, and IRI purgers. |
-| `auto-discovery` | No | Compile-time resource discovery via `App::discover_resources()`. |
-| `test-utils` | No | `veyrheim-test` re-exported as `veyrheim::test` (implies `http`). |
-| `full` | No | All framework crates (`http`, `openapi`, `swagger-ui`, `redoc`, `scalar`, `orm`, `cache`, `auto-discovery`), excluding `test-utils`. |
+| `macros` | Yes | Procedural macros (`#[derive(ApiResource)]`, `#[derive(ApiDto)]`, `#[provider]`, `#[processor]`) via `veyrheim-macros`. |
+| `http` | Yes | HTTP transport layer, `App` builder, `BuildError`, `BuiltApp`, and `/schemas/*.json` routes. |
+| `openapi` | Yes | OpenAPI 3.1 specification generation and `/docs.json` endpoint via `utoipa`. |
+| `swagger-ui` | No | Interactive Swagger UI mounted via `App::docs(...)` (implies `http` and `openapi`). |
+| `redoc` | No | Interactive ReDoc UI mounted via `App::redoc(...)` (implies `http` and `openapi`). |
+| `scalar` | No | Interactive Scalar UI mounted via `App::scalar(...)` (implies `http` and `openapi`). |
+| `orm` | No | `veyrheim::orm` query, pagination, `connect`, IRI existence, and `DbErr` helpers via `sea-orm`. |
+| `cache` | No | Pure-Rust HTTP `ETag`, `304`, `Cache-Control`, `Vary`, `Cache-Tags`, and `InMemoryCachePurger` (zero `reqwest`). |
+| `varnish` | No | Enables `cache` plus `reqwest`-backed `VarnishBanPurger` for Varnish and Souin `BAN` invalidation. |
+| `auto-discovery` | No | Compile-time resource discovery via `App::discover_resources()` (implies `http`). |
+| `test-utils` | No | In-process `veyrheim::test` (`TestClient`, JSON-LD/Hydra/Schema assertions, and fakes; implies `http`, zero `utoipa`). |
+| `full` | No | All framework features (`macros`, `http`, `openapi`, `swagger-ui`, `redoc`, `scalar`, `orm`, `cache`, `varnish`, `auto-discovery`), excluding `test-utils`. |
 
 <Callout title="Keep test-utils in dev-dependencies" type="info">
-Prefer adding `veyrheim-test = "0.5"` under `[dev-dependencies]` rather than enabling `test-utils` in `[dependencies]`, so test assertions stay out of production release binaries.
+Add `veyrheim = { version = "0.5", features = ["test-utils"] }` under `[dev-dependencies]` rather than in `[dependencies]`. Cargo Edition 2024 (resolver 3) keeps `test-utils` and `tower` out of production release binaries.
 </Callout>
 
 ## Next steps

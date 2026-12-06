@@ -39,7 +39,7 @@ pub struct Book {
 }
 ```
 
-State providers and state processors own all queries and model mapping. With `#[veyrheim::provider(...)]`, `App::state(...)`, and `veyrheim-orm`, a filtered, sorted, paginated collection takes ten lines of code:
+State providers and state processors own all queries and model mapping. With `#[veyrheim::provider(...)]`, `App::state(...)`, and `veyrheim::orm`, a filtered, sorted, paginated collection takes ten lines of code:
 
 ```rust title="src/book/provider/collection.rs" lineNumbers
 #[provider(db: DatabaseConnection)]
@@ -69,7 +69,7 @@ From your `#[derive(ApiResource)]` declarations, Veyrheim produces every layer o
 - **Static metadata and typed DTOs.** Compile-time `ResourceMetadata`, typed read, write, and RFC 7396 merge-patch DTOs, named serialization groups, and exhaustive `{Resource}Filterable` enums.
 - **Strict JSON-LD and Hydra responses.** Standalone `/contexts/*` documents, Hydra Entrypoint (`/`), `hydra:Collection` with query-preserving `hydra:view` and `hydra:search`, `hydra:Error` and `ConstraintViolation` payloads, `hydra:ApiDocumentation` (`/docs.jsonld`), and RFC 8288 `Link` headers.
 - **Full HTTP request pipelines.** RFC 9110 content negotiation, query parsing before providers run, `garde` validation with per-operation groups, compile-time security expressions and voters, lifecycle hooks, and HTTP caching (`ETag`, `304 Not Modified`, `Cache-Tags`, and IRI purging).
-- **Specs, testing, and CLI tooling.** OpenAPI 3.1, JSON Schema Draft 2020-12, built-in Swagger UI, ReDoc, and Scalar routes, in-process `veyrheim-test` assertions, and the `veyrheim` CLI for project generation, SQL migrations, route inspection, and TypeScript client output.
+- **Specs, testing, and CLI tooling.** OpenAPI 3.1, JSON Schema Draft 2020-12, built-in Swagger UI, ReDoc, and Scalar routes, in-process `veyrheim::test` assertions, and the `veyrheim` CLI for project generation, SQL migrations, route inspection, and TypeScript client output.
 
 ## Next steps
 
@@ -78,7 +78,7 @@ From your `#[derive(ApiResource)]` declarations, Veyrheim produces every layer o
     Install Rust 1.94, install the veyrheim CLI, and pick your database backend and Cargo feature flags.
   </Card>
   <Card title="Quickstart" href="/docs/quickstart">
-    Create a SQLite-backed API, send JSON-LD requests, run in-process tests, and boot the Bookstore example.
+    Create a SQLite-backed API, send JSON-LD requests, run in-process tests, and boot the Korsholm e-commerce example.
   </Card>
   <Card title="API resources" href="/docs/core/resources">
     Learn every #[api(...)] attribute, typed DTO, serialization group, and read-only enum resource.

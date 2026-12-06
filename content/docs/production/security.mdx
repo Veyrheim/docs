@@ -15,7 +15,7 @@ Implement the `Authenticator` trait to extract an optional `Principal` from inco
 - `Ok(Some(principal))` attaches `Principal` (subject and roles) to `ItemContext`, `CollectionContext`, `ProcessContext`, `HookEvent`, and security checks.
 - `Err(api_error)` aborts the request immediately with a JSON-LD `hydra:Error` response, such as `401 Unauthorized` on an expired or malformed JWT.
 
-Here is the HS256 JWT authenticator from the Bookstore example (`examples/bookstore/src/auth/mod.rs`).
+Here is an HS256 JWT `Authenticator` implementation (see `examples/korsholm-api/src/jwt_authenticator.rs` for the full Argon2id + JWT flow).
 
 ```rust title="src/auth/mod.rs" lineNumbers
 use std::future::Future;
@@ -223,7 +223,7 @@ Add `security_message = "..."` to an operation to set a custom `detail` message 
 
 Attach `security = "..."` to any readable field to hide it from unauthorized callers. Veyrheim evaluates property rules before serialization and strips disallowed keys from both item and collection JSON-LD responses.
 
-In the Bookstore example (`examples/bookstore/src/quote/mod.rs`), `curated_by` is visible only to administrators.
+In this example, `curated_by` is visible only to administrators (see `internal_notes` on `Order` in `examples/korsholm-api/src/order/mod.rs` for another real-world example).
 
 ```rust title="src/quote/mod.rs" lineNumbers
 use veyrheim::ApiResource;
@@ -273,7 +273,7 @@ Run `veyrheim debug:security` to inspect the active `Authenticator`, registered 
   <Card title="Operations" href="/docs/core/operations">
     Protect custom typed DTO operations and configure operation-level security messages.
   </Card>
-  <Card title="Testing with veyrheim-test" href="/docs/tooling/testing">
+  <Card title="Testing with veyrheim::test" href="/docs/tooling/testing">
     Test 401, 403, and property redaction behavior in-process with TestClient::with_bearer_token.
   </Card>
   <Card title="CLI & code generation" href="/docs/tooling/cli-and-codegen">

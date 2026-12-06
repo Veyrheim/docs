@@ -63,7 +63,7 @@ Use `App::customize_openapi(|doc| ...)` to attach extra paths (such as `/health`
 
 ## JSON Schema Draft 2020-12 endpoints
 
-Whenever the `openapi` feature is enabled, `App::build()` mounts standalone JSON Schema Draft 2020-12 routes automatically (even when you do not call `.docs(...)`). Every schema response sets `Content-Type: application/schema+json; charset=utf-8` and includes the RFC 8288 Hydra `Link` header.
+Whenever the `http` feature is enabled, `App::build()` mounts standalone JSON Schema Draft 2020-12 routes automatically (even when `openapi` is disabled or `.docs(...)` is omitted). Every schema response sets `Content-Type: application/schema+json; charset=utf-8` and includes the RFC 8288 Hydra `Link` header.
 
 | Route (with `.prefix("/api")`) | Schema target |
 | --- | --- |
@@ -71,12 +71,12 @@ Whenever the `openapi` feature is enabled, `App::build()` mounts standalone JSON
 | `GET /api/schemas/HydraError.json` | JSON-LD `hydra:Error` response carrying RFC 9457 fields. |
 | `GET /api/schemas/ConstraintViolation.json` | JSON-LD `422` `ConstraintViolation` response and `violations[]` items. |
 
-To generate any representation schema programmatically, call `BuiltApp::json_schema` with a `SchemaTarget` variant.
+To generate any representation schema programmatically, call `BuiltApp::json_schema` with a `SchemaTarget` variant (`veyrheim::schema::SchemaTarget`, also re-exported from `veyrheim::openapi::SchemaTarget`).
 
 ```rust title="src/main.rs" lineNumbers
-use veyrheim::openapi::SchemaTarget;
+use veyrheim::schema::SchemaTarget;
 
-let built = bookstore::build_app(&db)?;
+let built = my_api::build_app(db)?;
 
 let item_schema = built.json_schema("Book", SchemaTarget::Item);
 let collection_schema = built.json_schema("Book", SchemaTarget::Collection);
@@ -136,7 +136,7 @@ See [TypeScript SDK generation and shell completions](/docs/tooling/cli-and-code
   <Card title="CLI & code generation" href="/docs/tooling/cli-and-codegen">
     Explore openapi:export, hydra:export, and TypeScript SDK generation with veyrheim-cli.
   </Card>
-  <Card title="Testing with veyrheim-test" href="/docs/tooling/testing">
+  <Card title="Testing with veyrheim::test" href="/docs/tooling/testing">
     Validate item and collection responses against generated JSON Schema Draft 2020-12 documents.
   </Card>
 </Cards>

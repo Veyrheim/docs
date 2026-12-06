@@ -687,8 +687,8 @@ let app = App::new()
         lang: 'rust',
         code: `#[tokio::test]
 async fn creates_and_fetches_a_book() {
-    let db = bookstore::setup_database("sqlite://target/test_books.sqlite?mode=rwc").await.unwrap();
-    let app = bookstore::build_app(&db).unwrap();
+    let db = veyrheim::orm::connect("sqlite://target/test_books.sqlite?mode=rwc").await.unwrap();
+    let app = my_api::build_app(db).unwrap();
     let client = TestClient::from_app(app);
 
     let res = client
@@ -771,7 +771,7 @@ export const FAQ_ITEMS: readonly FaqItem[] = [
   {
     question: 'Which databases and ORMs does Veyrheim support?',
     answer:
-      'Veyrheim core has zero ORM dependency. The optional veyrheim-orm crate provides SeaORM helpers for PostgreSQL, MySQL, and SQLite, and any provider or processor can use SQLx, Diesel, or custom clients directly.',
+      'Veyrheim core has zero ORM dependency. The optional `orm` feature (`veyrheim::orm`) provides SeaORM helpers for PostgreSQL, MySQL, and SQLite, and any provider or processor can use SQLx, Diesel, or custom clients directly.',
   },
   {
     question: 'How does compile-time safety catch API bugs before production?',

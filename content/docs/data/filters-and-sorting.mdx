@@ -66,7 +66,7 @@ Veyrheim ships seven field filters, ordering, and sparse fieldsets:
 
 Date filters accept RFC 3339 timestamps (such as `2026-01-15T12:00:00Z`) and `YYYY-MM-DD` calendar dates (interpreted as `00:00:00Z`). Omitting the strategy on `filter(search)` defaults to `"partial"`, and omitting the null policy on `filter(date)` defaults to `"exclude_null"`.
 
-For `search` filters, `veyrheim-orm` escapes literal `!`, `%`, and `_` characters in query values as `!!`, `!%`, and `!_` and emits `ESCAPE '!'` on generated `LIKE` predicates. Wildcard pattern matching behaves identically across SQLite, PostgreSQL, and MySQL.
+For `search` filters, `veyrheim::orm` escapes literal `!`, `%`, and `_` characters in query values as `!!`, `!%`, and `!_` and emits `ESCAPE '!'` on generated `LIKE` predicates. Wildcard pattern matching behaves identically across SQLite, PostgreSQL, and MySQL.
 
 <Callout title="Pre-provider query validation" type="info">
 Invalid range bounds (`?price[between]=10-20`), unknown operators, unparseable dates or booleans, non-sortable keys (`?order[id]=asc`), or unknown `properties[]` names return `400 Bad Request` as a `hydra:Error` before `CollectionProvider::provide` is called.

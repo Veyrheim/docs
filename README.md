@@ -28,7 +28,7 @@ pnpm run build        # Build the static export into out/
 - `content/docs/data/` covers filters and sorting, pagination, relations and subresources, and validation.
 - `content/docs/hypermedia/` covers JSON-LD, Hydra, OpenAPI 3.1, and interactive documentation UIs.
 - `content/docs/production/` covers authentication and security, lifecycle hooks and extensibility, and HTTP caching.
-- `content/docs/tooling/` covers `veyrheim-test`, `veyrheim-cli`, and HTTP benchmarks.
+- `content/docs/tooling/` covers `veyrheim::test`, `veyrheim-cli`, and HTTP benchmarks.
 - `content/docs/architecture/` covers the workspace overview and the Architecture Decision Records index.
 
 ## Deployment
@@ -39,7 +39,7 @@ This site uses Next.js static export (`output: 'export'` in `next.config.mjs`) a
 
 ## Related repositories
 
-- [Veyrheim/veyrheim](https://github.com/Veyrheim/veyrheim) holds the Rust Cargo workspace, `examples/bookstore`, `examples/korsholm-api`, and `docs/adr`.
+- [Veyrheim/veyrheim](https://github.com/Veyrheim/veyrheim) holds the Rust Cargo workspace (`veyrheim`, `veyrheim-macros`, `veyrheim-cli`), `examples/korsholm-api`, and `docs/adr`.
 - [Veyrheim/brand](https://github.com/Veyrheim/brand) holds the Bindrune Shield logos, PNG exports, and design tokens.
 
 ## License

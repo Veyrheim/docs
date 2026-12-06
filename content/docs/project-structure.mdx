@@ -58,9 +58,9 @@ Keeping each resource in its own module tree keeps persistence boundaries visibl
 - **`src/<resource>/mod.rs`** defines the `#[derive(ApiResource)]` struct, its `#[api(...)]` attributes, and its `#[garde(...)]` rules. It never imports database tables or column enums. Standard CRUD operations bind to `OrmProvider<Product>` and `OrmProcessor<Product>`.
 - **`src/<resource>/entity/mod.rs`** holds the SeaORM `DeriveEntityModel` row model and table relations. You can rename database columns or split tables here without changing the public API struct.
 - **`src/<resource>/mapper/mod.rs`** implements `OrmResource` and `OrmMutableResource`: it translates rows into API resources (`to_product`), maps `{Resource}Filterable` variants to SeaORM columns (`product_column`), optionally customizes collection `base_query`, and builds SeaORM `ActiveModel` values for `POST`/`PUT`/`PATCH`.
-- **`src/<resource>/provider/` and `src/<resource>/processor/` (optional)** are added with `veyrheim make:provider` or `veyrheim make:processor` only when an operation needs custom subresources, transactions, domain workflows, or non-SQL logic (such as `examples/korsholm-api/src/order/workflow.rs` or `examples/bookstore/src/book/processor/discount.rs`).
+- **`src/<resource>/provider/` and `src/<resource>/processor/` (optional)** are added with `veyrheim make:provider` or `veyrheim make:processor` only when an operation needs custom subresources, transactions, domain workflows, or non-SQL logic (such as `examples/korsholm-api/src/order/workflow.rs` or `examples/korsholm-api/src/product/provider.rs`).
 
-Non-SQL resources drop `entity/` and `mapper/` completely. In the Bookstore example, `src/quote/` contains only `mod.rs` and `provider/mod.rs`, while read-only enum resources (`BookStatus`, `OrderStatus`, `ClothingSize`) need only a single file with no providers or processors.
+Non-SQL resources drop `entity/` and `mapper/` completely, keeping only `mod.rs` and their provider/processor module, while read-only enum resources (`OrderStatus` and `ClothingSize` in `examples/korsholm-api/src/reference.rs`) need only a single file with no providers or processors.
 
 ## Application entry points
 
@@ -76,7 +76,7 @@ Veyrheim splits application assembly from binary startup across two files:
 ## Migrations and tests
 
 - **`migrations/`** stores plain SQL files containing `-- migrate:up` and `-- migrate:down` sections. Run `veyrheim migrations:diff` after adding or editing an entity, then apply changes with `veyrheim migrations:migrate`.
-- **`tests/api_test.rs`** uses `veyrheim_test::TestClient` to exercise full HTTP request pipelines against a temporary `.sqlite` file on SQLite, or against `TEST_DATABASE_URL` and `DATABASE_URL` on PostgreSQL and MySQL, never `:memory:`.
+- **`tests/api_test.rs`** uses `veyrheim::test::TestClient` to exercise full HTTP request pipelines against a temporary `.sqlite` file on SQLite, or against `TEST_DATABASE_URL` and `DATABASE_URL` on PostgreSQL and MySQL, never `:memory:`.
 
 ## Adding new resources
 

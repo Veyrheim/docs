@@ -1,6 +1,6 @@
 ---
 title: Pagination
-description: Configure numbered, partial (no-count), and keyset cursor pagination with veyrheim-orm helpers and query-preserving hydra:view links.
+description: Configure numbered, partial (no-count), and keyset cursor pagination with veyrheim::orm helpers and query-preserving hydra:view links.
 ---
 
 Veyrheim supports numbered, partial (no-count), and keyset cursor pagination through a single `Page<R>` return type. Collection parameters are validated before your `CollectionProvider` runs, and every response emits query-preserving Hydra pagination links.
@@ -40,13 +40,13 @@ Passing `page=0` or a non-integer `page` or `itemsPerPage` also fails with `400 
 
 Choose the mode that fits your table size and navigation requirements:
 
-| Mode | Query parameters | SQL queries (`veyrheim-orm`) | `hydra:totalItems` | `hydra:view` links |
+| Mode | Query parameters | SQL queries (`veyrheim::orm`) | `hydra:totalItems` | `hydra:view` links |
 | --- | --- | --- | --- | --- |
 | **Numbered** | `?page=2&itemsPerPage=30` | `COUNT(*)` + `LIMIT`/`OFFSET` | Present | `hydra:first`, `hydra:last`, `hydra:previous`, `hydra:next` |
 | **Partial** | `?page=2&partial=true` | `LIMIT (N + 1) OFFSET ...` (no `COUNT(*)`) | Omitted | `hydra:previous`, `hydra:next` |
 | **Cursor** | `?cursor=<token>&itemsPerPage=30` | `WHERE col > token ORDER BY col ASC LIMIT (N + 1)` | Optional (`None` in `paginate_cursor`) | `hydra:previous`, `hydra:next` |
 
-## Numbered and partial pagination with `veyrheim-orm`
+## Numbered and partial pagination with `veyrheim::orm`
 
 Pass your filtered and ordered SeaORM `Select<E>` directly to `veyrheim::orm::paginate`:
 

@@ -153,7 +153,7 @@ On writes (`POST`, `PUT`, `PATCH`), `Embedded<T>` deserializes from an IRI strin
 
 ## Controlling nesting with `max_depth`
 
-Set `max_depth = 1` on the resource struct or on an `Embedded<T>` field to cap inline object nesting. During JSON-LD serialization, `veyrheim-jsonld` walks the output object and compacts any nested resource containing `@id` beyond `max_depth` into its `@id` IRI string.
+Set `max_depth = 1` on the resource struct or on an `Embedded<T>` field to cap inline object nesting. During JSON-LD serialization, `veyrheim::jsonld` walks the output object and compacts any nested resource containing `@id` beyond `max_depth` into its `@id` IRI string.
 
 For a `Review` with `max_depth = 1`, `book` serializes inline as a `Book` JSON-LD object, while any nested resource inside `book` (such as `book.author`) stays a compact IRI string.
 

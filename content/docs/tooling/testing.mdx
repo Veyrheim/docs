@@ -3,14 +3,14 @@ title: Testing
 description: Exercise full JSON-LD and Hydra pipelines in-process with TestClient, JSON Schema assertions, InMemoryStore, and StaticFixtureProvider.
 ---
 
-`veyrheim-test` exercises full JSON-LD and Hydra HTTP request pipelines in-process, with zero network sockets and optional database-free fakes.
+`veyrheim::test` exercises full JSON-LD and Hydra HTTP request pipelines in-process, with zero network sockets, zero `utoipa` dependency, and optional database-free fakes.
 
-Add `veyrheim-test` under `[dev-dependencies]` in `Cargo.toml`, or enable the `test-utils` feature on `veyrheim` to import it from `veyrheim::test`.
+Enable the `test-utils` feature on `veyrheim` under `[dev-dependencies]` in `Cargo.toml` so test helpers stay out of release builds:
 
 ```toml title="Cargo.toml" lineNumbers
 [dev-dependencies]
 serde_json = "1"
-veyrheim-test = "0.5"
+veyrheim = { version = "0.5", features = ["test-utils"] }
 ```
 
 ## Sending requests with TestClient
@@ -25,7 +25,7 @@ Use `with_bearer_token(token)`, `with_header(name, value)`, and `anonymous()` to
 
 ```rust title="tests/books_test.rs" lineNumbers
 use serde_json::json;
-use veyrheim_test::TestClient;
+use veyrheim::test::TestClient;
 
 let client = TestClient::from_app(app);
 let authed = client.with_bearer_token(jwt_token);
@@ -106,7 +106,7 @@ client
 | `assert_etag()` | Asserts an `ETag` response header exists and returns its string value. |
 | `assert_header(name, value)` / `assert_header_exists(name)` | Checks exact header values or header presence (such as `Cache-Control`, `Vary`, `Deprecation`, or `Sunset`). |
 
-All schema and Hydra helpers are also exported as standalone functions in `veyrheim_test` (`assert_json_contains`, `assert_matches_resource_schema`, `assert_matches_collection_schema`, `assert_hydra_collection`, `assert_hydra_view`, `assert_hydra_error`, `assert_constraint_violation`, and `validate_against_json_schema`).
+All schema and Hydra helpers are also exported as standalone functions in `veyrheim::test` (`assert_json_contains`, `assert_matches_resource_schema`, `assert_matches_collection_schema`, `assert_hydra_collection`, `assert_hydra_view`, `assert_hydra_error`, `assert_constraint_violation`, and `validate_against_json_schema`).
 
 ## Database-free testing with InMemoryStore
 
@@ -125,7 +125,7 @@ Inspect or manage stored items with `.seed(items)`, `.insert(item)`, `.remove(&i
 ```rust title="tests/gadgets_test.rs" lineNumbers
 use serde_json::json;
 use veyrheim::App;
-use veyrheim_test::{InMemoryStore, TestClient};
+use veyrheim::test::{InMemoryStore, TestClient};
 
 let store = InMemoryStore::<Gadget>::with_uuid_v7(|g, id| g.id = id).seed(vec![
     Gadget {
@@ -157,7 +157,7 @@ For read-only `Get` and `GetCollection` tests, wrap an immutable list of items i
 
 ```rust title="tests/quotes_test.rs" lineNumbers
 use veyrheim::App;
-use veyrheim_test::{StaticFixtureProvider, TestClient};
+use veyrheim::test::{StaticFixtureProvider, TestClient};
 
 let fixtures = StaticFixtureProvider::new(vec![
     FeaturedQuote {
@@ -185,7 +185,7 @@ client
 
 ## Testing across SQLite, PostgreSQL, and MySQL
 
-Generated projects and `examples/bookstore` always run against file-backed SQLite, PostgreSQL, or MySQL databases and reject `:memory:` SQLite URLs.
+Generated projects and `examples/korsholm-api` always run against file-backed SQLite, PostgreSQL, or MySQL databases and reject `:memory:` SQLite URLs.
 
 In projects created with `veyrheim new`:
 

@@ -3,39 +3,31 @@ title: Workspace overview
 description: Cargo workspace crate boundaries, vertical-slice project layout, and machine-readable documentation endpoints for AI coding agents.
 ---
 
-Veyrheim organizes its contracts, macros, serialization, HTTP transport, persistence helpers, caching, testing utilities, and CLI across ten crates in a single Cargo workspace. The workspace targets Rust Edition 2024 with MSRV 1.94 and enforces `unsafe_code = "forbid"` across every crate.
+Veyrheim organizes its library modules, procedural macros, and CLI across three crates in a single Cargo workspace. The workspace targets Rust Edition 2024 with MSRV 1.94 and enforces `unsafe_code = "forbid"` across every crate.
 
 ## Workspace crates
 
-Keeping all ten crates in one workspace ensures macro codegen, facade feature flags, HTTP pipelines, and CLI introspection stay verified together on every pull request. The nine library crates release to crates.io on `v*` tags. `veyrheim-cli` sets `publish = false` and ships prebuilt binaries on `cli-v*` tags.
+Keeping all three crates in one workspace ensures macro codegen, Cargo feature isolation, HTTP pipelines, and CLI introspection stay verified together on every pull request. The two library crates (`veyrheim-macros` and `veyrheim`) release to crates.io on `v*` tags. `veyrheim-cli` sets `publish = false` and ships prebuilt binaries on `cli-v*` tags.
 
 | Crate | Responsibility |
 | --- | --- |
-| `veyrheim` | Facade crate re-exporting sub-crates behind Cargo feature flags (`http`, `openapi`, `swagger-ui`, `redoc`, `scalar`, `orm`, `cache`, `auto-discovery`, `test-utils`, `full`). |
-| `veyrheim-core` | Metadata types, `ItemProvider`, `CollectionProvider`, `Processor`, typed contexts, `Page<R>`, `Iri<T>`, `Embedded<T>`, `SecurityExpr`, `SecurityVoter`, `Authenticator`, `LifecycleHook`, `AppManifest`, errors, and filters. Zero HTTP server or ORM dependencies. |
-| `veyrheim-macros` | `#[derive(ApiResource)]`, `#[derive(ApiDto)]`, `#[provider(...)]`, and `#[processor(...)]` procedural macros with spanned compile-time diagnostics. |
-| `veyrheim-jsonld` | JSON-LD and Hydra serialization, external and inline `@context`, collections, `hydra:view`, `hydra:search`, Entrypoint, `hydra:ApiDocumentation`, and error documents. |
-| `veyrheim-openapi` | OpenAPI 3.1 document generation (`servers`, `tags`, auto operation security, `ApiDto` refs, group schemas) and standalone JSON Schema Draft 2020-12 builders. |
-| `veyrheim-http` | HTTP router, `App` builder, `App::prefix`, `App::customize_openapi`, `App::scalar_html`, content negotiation, startup `StateRegistry` validation, decorators, `BuiltApp::handle_cli_hook()`, and Criterion benchmarks. |
-| `veyrheim-orm` | Generic `OrmResource`/`OrmMutableResource`/`OrmProvider`/`OrmProcessor` handlers, `connect()`, typed `DbErr::sql_err()` HTTP `409`/`422` mapping, and query helpers (`apply_filters`, `apply_order`, `paginate`, `paginate_cursor`, `ensure_iri_exists`, and `OrmResultExt`). |
-| `veyrheim-cache` | RFC 9110 HTTP caching (strong SHA-256 `ETag`, `304`, `Cache-Control`, `Vary`, `Last-Modified` helpers, `Cache-Tags`) and IRI invalidation (`VarnishBanPurger`, `InMemoryCachePurger`). |
-| `veyrheim-test` | In-process `TestClient`, JSON-LD, Hydra, and JSON Schema assertions, plus `InMemoryStore` and `StaticFixtureProvider` fakes. |
+| `veyrheim` | Main library crate. Always compiles `core`, `jsonld`, and standalone zero-`utoipa` `schema` (`--no-default-features` has zero HTTP, OpenAPI, ORM, or `reqwest` deps). Gates `macros`, `http`, `openapi`, `swagger-ui`, `redoc`, `scalar`, `orm`, `cache` (pure Rust, zero `reqwest`), `varnish` (`reqwest`-backed `VarnishBanPurger`), `auto-discovery`, and `test-utils` (`veyrheim::test`) behind Cargo features, plus Criterion benchmarks. |
+| `veyrheim-macros` | `#[derive(ApiResource)]`, `#[derive(ApiDto)]`, `#[provider(...)]`, and `#[processor(...)]` procedural macros with spanned compile-time diagnostics. Required as a separate crate by Rust's `proc-macro = true` rule. |
 | `veyrheim-cli` | Project scaffolding, built-in hot-reload dev server, 3-tier app inspection, 13 `make:*` generators, SQL migrations, and OpenAPI 3.1 TypeScript SDK generation. |
 
-## Reference examples
+## Reference example
 
-The workspace ships two private (`publish = false`) end-to-end reference APIs verified on every `make ci` run:
+The workspace ships a private (`publish = false`) end-to-end reference API verified on every `make ci` run:
 
-- [`examples/bookstore`](https://github.com/Veyrheim/veyrheim/tree/main/examples/bookstore) reads `DATABASE_URL` from `.env`, supports file-backed SQLite, PostgreSQL, and MySQL from one codebase, and runs its integration test suite across all three databases. Alongside SeaORM resources (`Author`, `Book`, and `Review`), it includes a non-SQL `FeaturedQuote` provider, a zero-config `BookStatus` enum resource, JWT authentication, and HTTP caching.
-- [`examples/korsholm-api`](https://github.com/Veyrheim/veyrheim/tree/main/examples/korsholm-api) is a 14-resource clothing e-commerce API scaffolded end-to-end with `veyrheim-cli`. It demonstrates 3-file `OrmProvider`/`OrmProcessor` slices, Argon2id + HS256 JWT authentication, `OwnershipVoter` isolation, transactional checkout and cancellation with inventory restoration, promo validation, verified-purchase reviews, customized OpenAPI 3.1 (`App::customize_openapi`, `App::scalar_html`), SQL migrations and seeds, and a generated TypeScript SDK.
+- [`examples/korsholm-api`](https://github.com/Veyrheim/veyrheim/tree/main/examples/korsholm-api) is a 14-resource clothing e-commerce API scaffolded end-to-end with `veyrheim-cli`. It demonstrates 3-file `OrmProvider`/`OrmProcessor` slices, Argon2id + HS256 JWT authentication, `OwnershipVoter` isolation, transactional checkout and cancellation with inventory restoration, promo validation, verified-purchase reviews, HTTP caching (`ETag`, `304`, `Cache-Tags`, `InMemoryCachePurger`), customized OpenAPI 3.1 (`App::customize_openapi`, `App::scalar_html`), SQL migrations and seeds, and a generated TypeScript SDK.
 
-## Bookstore vertical-slice layout
+## Korsholm API vertical-slice layout
 
-The reference [`examples/bookstore`](https://github.com/Veyrheim/veyrheim/tree/main/examples/bookstore) application groups each API resource into a vertical slice. The pure `#[derive(ApiResource)]` contract stays at `mod.rs` with zero persistence attributes, while dedicated submodules own entities, column mappers, providers, and processors.
+The reference [`examples/korsholm-api`](https://github.com/Veyrheim/veyrheim/tree/main/examples/korsholm-api) application groups each API resource into a vertical slice. The pure `#[derive(ApiResource)]` contract stays at `mod.rs` with zero persistence attributes, while dedicated submodules own SeaORM entities, `OrmResource`/`OrmMutableResource` mappers, and custom workflow handlers only where domain logic goes beyond standard CRUD.
 
 <Files>
-  <Folder name="examples/bookstore/src" defaultOpen>
-    <Folder name="author" defaultOpen>
+  <Folder name="examples/korsholm-api/src" defaultOpen>
+    <Folder name="product" defaultOpen>
       <File name="mod.rs" />
       <Folder name="entity">
         <File name="mod.rs" />
@@ -43,19 +35,9 @@ The reference [`examples/bookstore`](https://github.com/Veyrheim/veyrheim/tree/m
       <Folder name="mapper">
         <File name="mod.rs" />
       </Folder>
-      <Folder name="provider">
-        <File name="mod.rs" />
-        <File name="item.rs" />
-        <File name="collection.rs" />
-      </Folder>
-      <Folder name="processor">
-        <File name="mod.rs" />
-        <File name="create.rs" />
-        <File name="update.rs" />
-        <File name="delete.rs" />
-      </Folder>
+      <File name="provider.rs" />
     </Folder>
-    <Folder name="book" defaultOpen>
+    <Folder name="order" defaultOpen>
       <File name="mod.rs" />
       <Folder name="entity">
         <File name="mod.rs" />
@@ -63,21 +45,9 @@ The reference [`examples/bookstore`](https://github.com/Veyrheim/veyrheim/tree/m
       <Folder name="mapper">
         <File name="mod.rs" />
       </Folder>
-      <Folder name="provider">
-        <File name="mod.rs" />
-        <File name="item.rs" />
-        <File name="collection.rs" />
-        <File name="author_books.rs" />
-      </Folder>
-      <Folder name="processor">
-        <File name="mod.rs" />
-        <File name="create.rs" />
-        <File name="update.rs" />
-        <File name="delete.rs" />
-        <File name="discount.rs" />
-      </Folder>
+      <File name="workflow.rs" />
     </Folder>
-    <Folder name="review">
+    <Folder name="category">
       <File name="mod.rs" />
       <Folder name="entity">
         <File name="mod.rs" />
@@ -85,42 +55,34 @@ The reference [`examples/bookstore`](https://github.com/Veyrheim/veyrheim/tree/m
       <Folder name="mapper">
         <File name="mod.rs" />
       </Folder>
-      <Folder name="provider">
-        <File name="mod.rs" />
-        <File name="item.rs" />
-        <File name="collection.rs" />
-        <File name="book_reviews.rs" />
-      </Folder>
-      <Folder name="processor">
-        <File name="mod.rs" />
-        <File name="create.rs" />
-        <File name="delete.rs" />
-      </Folder>
     </Folder>
-    <Folder name="quote">
+    <Folder name="user">
       <File name="mod.rs" />
-      <Folder name="provider">
+      <File name="auth.rs" />
+      <Folder name="entity">
+        <File name="mod.rs" />
+      </Folder>
+      <Folder name="mapper">
         <File name="mod.rs" />
       </Folder>
     </Folder>
-    <Folder name="status">
-      <File name="mod.rs" />
-    </Folder>
-    <Folder name="auth">
-      <File name="mod.rs" />
-    </Folder>
-    <File name="landing.rs" />
+    <File name="reference.rs" />
+    <File name="jwt_authenticator.rs" />
+    <File name="ownership_voter.rs" />
+    <File name="audit_hook.rs" />
+    <File name="openapi.rs" />
     <File name="lib.rs" />
     <File name="main.rs" />
   </Folder>
 </Files>
 
-Each non-ORM slice in `examples/bookstore/src/` shows a distinct pattern:
+Additional slices (`collection/`, `product_variant/`, `address/`, `promo_code/`, `cart/`, `cart_item/`, `order_item/`, `review/`) follow the same layout. Shared cross-cutting files stay small and explicit:
 
-- `quote/` serves `FeaturedQuote` from a non-SQL in-memory provider and redacts `curated_by` with property-level security.
-- `status/mod.rs` exposes the `BookStatus` unit-variant enum as a read-only JSON-LD resource with zero provider boilerplate.
-- `auth/mod.rs` implements the HS256 `JwtAuthenticator` and `TracingLifecycleHook`.
-- `landing.rs` serves an HTML landing page at `GET /` alongside the JSON-LD API mounted under `App::prefix("/api")`.
+- `reference.rs` exposes the `OrderStatus` and `ClothingSize` unit-variant enums as read-only JSON-LD resources with zero provider boilerplate.
+- `jwt_authenticator.rs` implements Argon2id password hashing and HS256 JWT bearer authentication.
+- `ownership_voter.rs` enforces per-customer resource isolation across addresses, carts, orders, and reviews.
+- `audit_hook.rs` observes pipeline lifecycle stages without modifying resource declarations.
+- `openapi.rs` configures `OpenApiInfo`, customizes the OpenAPI 3.1 spec with `/health`, and renders branded Scalar HTML.
 
 ## Machine-readable docs for AI coding agents
 
@@ -152,7 +114,7 @@ veyrheim debug:state --format json
 
 <Cards>
   <Card title="Architecture Decision Records" href="/docs/architecture/adrs">
-    Read the eight accepted ADRs covering core traits, negotiation, validation, security, caching, CLI design, ApiDto, and generic ORM handlers.
+    Read the nine accepted ADRs covering core traits, negotiation, validation, security, caching, CLI design, ApiDto, ORM handlers, and workspace crate consolidation.
   </Card>
   <Card title="Project structure" href="/docs/project-structure">
     Follow the recommended module layout when creating your own Veyrheim service.

@@ -1,6 +1,6 @@
 ---
 title: Quickstart
-description: Build a SQLite-backed Veyrheim API with UUID v7 primary keys, send JSON-LD and merge-patch requests, and run the Bookstore reference server.
+description: Build a SQLite-backed Veyrheim API with UUID v7 primary keys, send JSON-LD and merge-patch requests, and run the Korsholm e-commerce reference server.
 ---
 
 In this tutorial, you create a SQLite-backed Veyrheim API for a `Book` resource, inspect the generated contract and handlers, send JSON-LD and merge-patch requests, and run the in-process test suite.
@@ -250,11 +250,11 @@ Run the generated in-process test suite in `tests/api_test.rs`:
 cargo test
 ```
 
-`veyrheim-test` sends real HTTP requests through your Axum router in memory, asserts JSON-LD media types, validates responses against your generated JSON Schema Draft 2020-12 definitions, and verifies `404` Hydra error payloads after deletion.
+`veyrheim::test` sends real HTTP requests through your Axum router in memory, asserts JSON-LD media types, validates responses against your generated JSON Schema Draft 2020-12 definitions, and verifies `404` Hydra error payloads after deletion.
 
-## 7. Run the reference Bookstore server
+## 7. Run the reference Korsholm e-commerce server
 
-To see ORM resources, non-SQL providers, read-only enum resources, JWT authentication, and HTTP caching working together, clone the main repository and run the seeded Bookstore example:
+To see 14 resources, Argon2id + JWT authentication, ownership voters, transactional checkout, read-only enum resources, HTTP caching, and customized OpenAPI 3.1 working together, clone the main repository and run the seeded `korsholm-api` example:
 
 ```bash
 git clone https://github.com/Veyrheim/veyrheim.git
@@ -264,18 +264,18 @@ make dev
 
 `make dev` launches the server on `http://127.0.0.1:3000` with these endpoints:
 
-- `GET http://127.0.0.1:3000/` serves the Bookstore landing page.
+- `GET http://127.0.0.1:3000/` redirects to the Scalar API reference.
 - `GET http://127.0.0.1:3000/api` serves the Hydra Entrypoint.
+- `GET http://127.0.0.1:3000/api/scalar` serves the branded Scalar documentation UI.
 - `GET http://127.0.0.1:3000/api/docs` serves Swagger UI.
 - `GET http://127.0.0.1:3000/api/redoc` serves ReDoc.
-- `GET http://127.0.0.1:3000/api/scalar` serves Scalar.
 - `GET http://127.0.0.1:3000/api/docs.json` serves the OpenAPI 3.1 specification.
 - `GET http://127.0.0.1:3000/api/docs.jsonld` serves `hydra:ApiDocumentation`.
-- `GET http://127.0.0.1:3000/api/books` serves the SQLite-backed `Book` collection.
-- `GET http://127.0.0.1:3000/api/quotes` serves the non-SQL `FeaturedQuote` collection.
-- `GET http://127.0.0.1:3000/api/book-statuses` serves the zero-config `BookStatus` enum resource.
+- `GET http://127.0.0.1:3000/api/products` serves the SQLite-backed `Product` collection.
+- `GET http://127.0.0.1:3000/api/order-statuses` serves the zero-config `OrderStatus` enum resource.
+- `GET http://127.0.0.1:3000/health` serves the readiness probe.
 
-`examples/bookstore` loads `DATABASE_URL` from `.env.local` and `.env` with `dotenvy` (`bookstore::load_env()`), validates it with `bookstore::validate_database_url()`, and rejects `:memory:` SQLite URLs. Its `.env.example` defaults to `DATABASE_URL=sqlite://bookstore.sqlite?mode=rwc`.
+`examples/korsholm-api` loads `DATABASE_URL` and `JWT_SECRET` from `.env.local` and `.env` with `dotenvy`, validates the database URL through `veyrheim::orm::connect()`, and rejects `:memory:` SQLite URLs. Its `.env.example` defaults to `DATABASE_URL=sqlite://korsholm_api.sqlite?mode=rwc`.
 
 To run the full workspace test suite against PostgreSQL 17 and MySQL 8.4 containers defined in `compose.yaml`, start the databases and run `make test-db`:
 

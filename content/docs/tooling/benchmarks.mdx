@@ -7,7 +7,7 @@ Veyrheim generates static resource metadata, typed DTOs, and handler pipelines a
 
 ## Running the benchmark suite
 
-The [framework repository](https://github.com/Veyrheim/veyrheim) includes a Criterion benchmark suite in [`crates/veyrheim-http/benches/http_overhead.rs`](https://github.com/Veyrheim/veyrheim/blob/main/crates/veyrheim-http/benches/http_overhead.rs).
+The [framework repository](https://github.com/Veyrheim/veyrheim) includes a Criterion benchmark suite in [`crates/veyrheim/benches/http_overhead.rs`](https://github.com/Veyrheim/veyrheim/blob/main/crates/veyrheim/benches/http_overhead.rs).
 
 Run the full statistical suite with `make bench`, or run a quick pass with Cargo.
 
@@ -16,7 +16,7 @@ Run the full statistical suite with `make bench`, or run a quick pass with Cargo
 make bench
 
 # Quick pass via Cargo
-cargo bench -p veyrheim-http --bench http_overhead --all-features -- --quick
+cargo bench -p veyrheim --bench http_overhead --all-features -- --quick
 ```
 
 ## Methodology and workloads
@@ -31,7 +31,7 @@ Both routers execute in-process through `tower::ServiceExt::oneshot` against the
 
 ## Reference measurements
 
-Measurements were recorded with `cargo bench -p veyrheim-http --bench http_overhead --all-features -- --quick` on `rustc 1.100.1` using the release bench profile on Apple Silicon.
+Measurements were recorded with `cargo bench -p veyrheim --bench http_overhead --all-features -- --quick` on `rustc 1.100.1` using the release bench profile on Apple Silicon.
 
 | Benchmark | Raw HTTP router | Veyrheim | Delta |
 | --- | --- | --- | --- |
@@ -51,19 +51,19 @@ strip = "symbols"
 ```
 
 <Callout title="Building and running release binaries">
-Compile the reference bookstore example with `veyrheim build -p bookstore` or `cargo build -p bookstore --release`. `veyrheim build` uses the `--release` profile by default and reports build time and final binary size. Start the compiled binary with `veyrheim start -p bookstore`.
+Compile the reference e-commerce example with `veyrheim build -p korsholm-api` or `cargo build -p korsholm-api --release`. `veyrheim build` uses the `--release` profile by default and reports build time and final binary size. Start the compiled binary with `veyrheim start -p korsholm-api`.
 </Callout>
 
 ## Next steps
 
 <Cards>
   <Card title="Workspace overview" href="/docs/architecture/overview">
-    See how Veyrheim separates zero-reflection metadata, JSON-LD, and HTTP layers across ten crates.
+    See how Veyrheim organizes zero-reflection metadata, JSON-LD, schema, and HTTP modules across three workspace crates.
   </Card>
   <Card title="HTTP caching & invalidation" href="/docs/production/caching">
     Add strong SHA-256 ETags, 304 Not Modified, and Varnish Cache-Tags purging to production routes.
   </Card>
-  <Card title="Testing with veyrheim-test" href="/docs/tooling/testing">
+  <Card title="Testing with veyrheim::test" href="/docs/tooling/testing">
     Use the same in-process router architecture for fast integration tests.
   </Card>
 </Cards>
