@@ -33,11 +33,11 @@ Running `veyrheim new acme-api --db postgres` creates an empty API layout with a
   </Folder>
 </Files>
 
-Using `--db sqlite` (the default) omits `compose.yaml`. Using `--db mysql` generates a `mysql:8.4` `compose.yaml` instead of `postgres:17`. You can also pass the optional `--resource <Name>` flag to `veyrheim new` if you want a starter resource slice generated immediately.
+Using `--db sqlite` (the default) omits `compose.yaml`. Using `--db mysql` generates a `mysql:8.4` `compose.yaml` instead of `postgres:17`. By default, `veyrheim new` enables Swagger UI only (`features = ["openapi", "swagger-ui", "orm", "cache"]`). Pass `--docs` (`swagger`, `scalar`, `redoc`, `all`, or `none`) or use the interactive multi-select to change documentation UIs. Generated `README.md` lists local run commands under **Running locally** and generator commands (`make:resource`, `make:authenticator`, `make:voter`, `make:hook`, `list`) under **Build Your API**. You can also pass the optional `--resource <Name>` flag to `veyrheim new` if you want a starter resource slice generated immediately.
 
 ## Adding a resource slice
 
-Running `veyrheim make:resource Product --fields "name:String,stock:i32"` creates a lean three-file `src/product/` slice backed by `OrmProvider<Product>` and `OrmProcessor<Product>` and automatically wires `pub mod product;` and `.resource::<Product>()` into `src/lib.rs`:
+Running `veyrheim make:resource Product --fields "name:String,stock:i32"` in Create mode generates a lean three-file `src/product/` slice backed by `OrmProvider<Product>` and `OrmProcessor<Product>` and automatically wires `pub mod product;` and `.resource::<Product>()` into `src/lib.rs`. It also asks one yes/no question (default `Y`) to stage a dialect-accurate SQL migration (`migrations/<ts>_create_products.sql`), a field-aware SQL seeder (`seeds/<ts>_product.sql`), and an HTTP integration test (`tests/product_http.rs`) into the same `FileEditPlan`. Opt out individually via `--no-migration`, `--no-seeder`, and `--no-test`.
 
 <Files>
   <Folder name="src/product" defaultOpen>
@@ -75,20 +75,20 @@ Veyrheim splits application assembly from binary startup across two files:
 
 ## Migrations and tests
 
-- **`migrations/`** stores plain SQL files containing `-- migrate:up` and `-- migrate:down` sections. Run `veyrheim migrations:diff` after adding or editing an entity, then apply changes with `veyrheim migrations:migrate`.
-- **`tests/api_test.rs`** uses `veyrheim::test::TestClient` to exercise full HTTP request pipelines against a temporary `.sqlite` file on SQLite, or against `TEST_DATABASE_URL` and `DATABASE_URL` on PostgreSQL and MySQL, never `:memory:`.
+- **`migrations/`** stores plain SQL files containing `-- migrate:up` and `-- migrate:down` sections. In Create mode, `veyrheim make:resource` stages an initial `migrations/<ts>_create_<plural>.sql` file by default (skip with `--no-migration`). Run `veyrheim migrations:diff` after editing an existing entity, then apply changes with `veyrheim migrations:migrate`.
+- **`seeds/`** stores plain SQL seed scripts (such as `seeds/<ts>_<snake>.sql` staged by `make:resource`, skipped with `--no-seeder`) executed by `veyrheim db:seed`.
+- **`tests/api_test.rs` and `tests/<snake>_http.rs`** use `veyrheim::test::TestClient` to exercise full HTTP request pipelines against a temporary `.sqlite` file on SQLite, or against `TEST_DATABASE_URL` and `DATABASE_URL` on PostgreSQL and MySQL, never `:memory:`. Pass `--no-test` to `make:resource` to skip generating `tests/<snake>_http.rs`.
 
 ## Adding new resources
 
-Generate a new vertical slice with `veyrheim make:resource`:
+Generate a new vertical slice with `veyrheim make:resource` and apply the staged migration:
 
 ```bash
 veyrheim make:resource Article --fields "title:String,views:i32,summary:Option<String>"
-veyrheim migrations:diff
 veyrheim migrations:migrate
 ```
 
-Both `make:resource` and `make:entity` always generate a time-ordered UUID v7 primary key (`id: Uuid`, assigned with `Uuid::now_v7()`), so you omit `id` from `--fields`. Running `veyrheim make:resource` without flags starts an interactive wizard that can also append fields to an existing resource.
+Both `make:resource` and `make:entity` always generate a time-ordered UUID v7 primary key (`id: Uuid`, assigned with `Uuid::now_v7()`), so you omit `id` from `--fields`. Running `veyrheim make:resource` without flags starts an interactive wizard that can also update an existing resource in place and offer follow-up actions.
 
 ## Next steps
 

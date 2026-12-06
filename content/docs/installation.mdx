@@ -44,13 +44,12 @@ veyrheim doctor
 
 ## Create a new project
 
-Run `veyrheim new` with a project name and database backend. Running `veyrheim new` without flags launches an interactive prompt for the project name, database backend, and listening port. Pass `--resource <Name>` only if you want a starter resource generated immediately.
+Run `veyrheim new` with a project name and database backend. Running `veyrheim new` without flags launches interactive prompts for the project name, database backend, documentation UIs (multi-select), and listening port. Pass `--docs` (`swagger`, `scalar`, `redoc`, `all`, or `none`) to choose documentation UIs on the command line (defaults to `swagger`). Pass `--resource <Name>` only if you want a starter resource generated immediately.
 
 ```bash tab="SQLite"
 veyrheim new acme-api
 cd acme-api
 veyrheim make:resource Product --fields "name:String,stock:i32"
-veyrheim migrations:diff
 veyrheim migrations:migrate
 ```
 
@@ -59,7 +58,6 @@ veyrheim new acme-api --db postgres
 cd acme-api
 docker compose up -d --wait
 veyrheim make:resource Product --fields "name:String,stock:i32"
-veyrheim migrations:diff
 veyrheim migrations:migrate
 ```
 
@@ -68,11 +66,12 @@ veyrheim new acme-api --db mysql
 cd acme-api
 docker compose up -d --wait
 veyrheim make:resource Product --fields "name:String,stock:i32"
-veyrheim migrations:diff
 veyrheim migrations:migrate
 ```
 
-Veyrheim supports file-backed SQLite (the default), PostgreSQL, and MySQL. Each backend enables the `orm` feature on `veyrheim`, adds `dotenvy` and the matching `sea-orm` driver feature (`sqlx-sqlite`, `sqlx-postgres`, or `sqlx-mysql`), writes `DATABASE_URL` into `.env` and `.env.example`, and creates `migrations/.gitkeep` and `seeds/.gitkeep`. Choosing `--db postgres` or `--db mysql` also generates a matching `compose.yaml` (`postgres:17` or `mysql:8.4`) with credentials, database name, and port matching `.env`.
+Veyrheim supports file-backed SQLite (the default), PostgreSQL, and MySQL. By default, `veyrheim new` enables `features = ["openapi", "swagger-ui", "orm", "cache"]` (Swagger UI only), adds `dotenvy` and the matching `sea-orm` driver feature (`sqlx-sqlite`, `sqlx-postgres`, or `sqlx-mysql`), writes `DATABASE_URL` into `.env` and `.env.example`, and creates `migrations/.gitkeep` and `seeds/.gitkeep`. Choosing `--db postgres` or `--db mysql` also generates a matching `compose.yaml` (`postgres:17` or `mysql:8.4`) with credentials, database name, and port matching `.env`. After creating the project, `veyrheim new` prints startup steps (`cd`, optional `docker compose up -d --wait`, `cargo test`, `veyrheim serve`) under **Next steps** and generator commands (`make:resource`, `make:authenticator`, `make:voter`, `make:hook`, `list`) under **Build your API**.
+
+When you run `veyrheim make:resource` in Create mode, it asks one yes/no question (default `Y`) to stage a dialect-accurate SQL migration (`migrations/<ts>_create_<plural>.sql`), a field-aware SQL seeder (`seeds/<ts>_<snake>.sql`), and an HTTP integration test (`tests/<snake>_http.rs`) into the same `FileEditPlan`. Pass `--no-migration`, `--no-seeder`, or `--no-test` to opt out individually.
 
 ## Add Veyrheim to an existing crate
 
@@ -95,7 +94,7 @@ tokio = { version = "1", features = ["macros", "rt-multi-thread", "net"] }
 tracing = "0.1"
 tracing-subscriber = { version = "0.3", features = ["env-filter"] }
 uuid = { version = "1", features = ["serde", "v7"] }
-veyrheim = { version = "0.6", features = ["openapi", "swagger-ui", "redoc", "scalar", "orm"] }
+veyrheim = { version = "0.6", features = ["openapi", "swagger-ui", "orm", "cache"] }
 
 [dev-dependencies]
 serde_json = "1"
@@ -119,7 +118,7 @@ tokio = { version = "1", features = ["macros", "rt-multi-thread", "net"] }
 tracing = "0.1"
 tracing-subscriber = { version = "0.3", features = ["env-filter"] }
 uuid = { version = "1", features = ["serde", "v7"] }
-veyrheim = { version = "0.6", features = ["openapi", "swagger-ui", "redoc", "scalar", "orm"] }
+veyrheim = { version = "0.6", features = ["openapi", "swagger-ui", "orm", "cache"] }
 
 [dev-dependencies]
 serde_json = "1"
@@ -143,14 +142,14 @@ tokio = { version = "1", features = ["macros", "rt-multi-thread", "net"] }
 tracing = "0.1"
 tracing-subscriber = { version = "0.3", features = ["env-filter"] }
 uuid = { version = "1", features = ["serde", "v7"] }
-veyrheim = { version = "0.6", features = ["openapi", "swagger-ui", "redoc", "scalar", "orm"] }
+veyrheim = { version = "0.6", features = ["openapi", "swagger-ui", "orm", "cache"] }
 
 [dev-dependencies]
 serde_json = "1"
 veyrheim = { version = "0.6", features = ["test-utils"] }
 ```
 
-If your resources use `DateTime<Utc>` or `Decimal`, add `chrono` and `rust_decimal` along with `"with-chrono"` and `"with-rust_decimal"` on `sea-orm`.
+Add `"redoc"` or `"scalar"` to `veyrheim`'s `features` list if you want those UIs alongside Swagger UI. If your resources use `DateTime<Utc>` or `Decimal`, add `chrono` and `rust_decimal` along with `"with-chrono"` and `"with-rust_decimal"` on `sea-orm`.
 
 ## Cargo feature flags
 

@@ -7,19 +7,18 @@ In this tutorial, you create a SQLite-backed Veyrheim API for a `Book` resource,
 
 ## 1. Create a project and apply migrations
 
-Create a new SQLite project, generate the `Book` resource slice, diff the schema into a SQL migration, and apply it:
+Create a new SQLite project, generate the `Book` resource slice (accepting the prompt to stage its SQL migration, seeder, and HTTP test), and apply the migration:
 
 ```bash
 veyrheim new bookstore-api --db sqlite
 cd bookstore-api
 veyrheim make:resource Book --fields "title:String,summary:Option<String>,published_year:i32"
-veyrheim migrations:diff
 veyrheim migrations:migrate
 ```
 
-To use PostgreSQL or MySQL instead, pass `--db postgres` or `--db mysql` to `veyrheim new` and run `docker compose up -d --wait` before `veyrheim migrations:diff`.
+To use PostgreSQL or MySQL instead, pass `--db postgres` or `--db mysql` to `veyrheim new` and run `docker compose up -d --wait` before `veyrheim migrations:migrate`. By default, `veyrheim new` enables Swagger UI only (`features = ["openapi", "swagger-ui", "orm", "cache"]`). Pass `--docs` (`swagger`, `scalar`, `redoc`, `all`, or `none`) or use the interactive multi-select to customize documentation UIs.
 
-`veyrheim make:resource Book` creates a three-file `src/book/` vertical slice (`mod.rs`, `entity/mod.rs`, `mapper/mod.rs`) with a time-ordered UUID v7 primary key (`id: Uuid`, assigned via `Uuid::now_v7()`), a SeaORM entity, an `OrmResource`/`OrmMutableResource` mapper bound to `OrmProvider<Book>` and `OrmProcessor<Book>`, and wires `Book` into `src/lib.rs`. `veyrheim migrations:diff` writes the SQL table creation script under `migrations/`, and `veyrheim migrations:migrate` creates `bookstore_api.sqlite` and applies it.
+`veyrheim make:resource Book` creates a three-file `src/book/` vertical slice (`mod.rs`, `entity/mod.rs`, `mapper/mod.rs`) with a time-ordered UUID v7 primary key (`id: Uuid`, assigned via `Uuid::now_v7()`), a SeaORM entity, an `OrmResource`/`OrmMutableResource` mapper bound to `OrmProvider<Book>` and `OrmProcessor<Book>`, and wires `Book` into `src/lib.rs`. In Create mode, it also asks one yes/no question (default `Y`) to stage a dialect-accurate SQL migration (`migrations/<ts>_create_books.sql`), a field-aware SQL seeder (`seeds/<ts>_book.sql`), and an HTTP integration test (`tests/book_http.rs`) into the same `FileEditPlan` (opt out individually via `--no-migration`, `--no-seeder`, and `--no-test`). `veyrheim migrations:migrate` then creates `bookstore_api.sqlite` and applies the staged migration.
 
 ## 2. Declare the API resource contract
 
@@ -164,13 +163,13 @@ pub fn build_app(db: DatabaseConnection) -> Result<BuiltApp, BuildError> {
         .prefix("/api")
         .openapi_info(OpenApiInfo::new("Bookstore API", "0.1.0"))
         .docs("/docs")
-        .redoc("/redoc")
-        .scalar("/scalar")
         .state(db)
         .resource::<Book>()
         .build()
 }
 ```
+
+Enable `"redoc"` or `"scalar"` in `Cargo.toml` (or select them with `veyrheim new --docs`) to mount `.redoc("/redoc")` and `.scalar("/scalar")`. OpenAPI 3.1 omits the Hydra Entrypoint (`GET /` and `HydraEntrypoint`) by default while keeping the runtime route active. Call `OpenApiInfo::with_entrypoint()` to include it.
 
 In `src/main.rs`, call `app.handle_cli_hook().await?` before binding `TcpListener` so `veyrheim route:list` and `veyrheim about` can inspect your compiled routes without booting a server:
 
@@ -196,6 +195,8 @@ List the compiled routes, then start the development server with hot reload and 
 veyrheim route:list
 veyrheim serve --open
 ```
+
+`veyrheim serve` reads `BIND_ADDR` from your shell environment, `.env.local`, and `.env` (falling back to `127.0.0.1:3000` when unset), treats `--host` and `--port` as optional overrides, and reloads `.env` on hot-reload restarts.
 
 Create a book with `Content-Type: application/ld+json`:
 
@@ -244,7 +245,7 @@ curl -s -X PATCH http://127.0.0.1:3000/api/books/01950f4b-8a2c-7d1e-9b3a-4c5d6e7
 
 ## 6. Run the integration tests
 
-Run the generated in-process test suite in `tests/api_test.rs`:
+Run the generated in-process test suites in `tests/api_test.rs` and `tests/book_http.rs`:
 
 ```bash
 cargo test

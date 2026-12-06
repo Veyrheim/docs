@@ -71,25 +71,26 @@ Use `new`, `serve`, `build`, and `start` to create, run, compile, and launch a V
 
 ### `veyrheim new`
 
-`veyrheim new` creates a project wired with `BuiltApp::handle_cli_hook()`, OpenAPI 3.1, Swagger UI (`/docs`), ReDoc (`/redoc`), Scalar (`/scalar`), `.env`, `.env.example`, and a `veyrheim::test` integration test. By default, it creates an empty API with `migrations/.gitkeep` and `seeds/.gitkeep` ready for `veyrheim make:resource`.
+`veyrheim new` creates a project wired with `BuiltApp::handle_cli_hook()`, OpenAPI 3.1, Swagger UI (`/docs`) by default, `.env`, `.env.example`, and a `veyrheim::test` integration test. By default, `Cargo.toml` enables `features = ["openapi", "swagger-ui", "orm", "cache"]` and creates an empty API with `migrations/.gitkeep` and `seeds/.gitkeep` ready for `veyrheim make:resource`.
 
-Run `veyrheim new` without arguments in a terminal to use the interactive wizard for the project name, database backend (`sqlite`, `postgres`, or `mysql`), and default HTTP port. The wizard does not prompt for a starter resource. Pass flags directly to skip prompts:
+Run `veyrheim new` without arguments in a terminal to use the interactive wizard for the project name, database backend (`sqlite`, `postgres`, or `mysql`), documentation UIs (multi-select), and default HTTP port. The wizard does not prompt for a starter resource. Pass flags directly to skip prompts:
 
 ```bash title="Create a new project" lineNumbers
-# SQLite project (default backend) with SeaORM, .env, and .env.example
+# SQLite project (default backend) with Swagger UI, SeaORM, .env, and .env.example
 veyrheim new acme-api
 
-# PostgreSQL project with a matching compose.yaml (postgres:17)
-veyrheim new acme-api --db postgres --port 4000
+# PostgreSQL project with a matching compose.yaml (postgres:17) and Scalar + ReDoc
+veyrheim new acme-api --db postgres --port 4000 --docs scalar,redoc
 
-# MySQL project with a matching compose.yaml (mysql:8.4)
-veyrheim new acme-api --db mysql
+# MySQL project with a matching compose.yaml (mysql:8.4) and all documentation UIs
+veyrheim new acme-api --db mysql --docs all
 ```
 
 `veyrheim new` accepts these options:
 
 - `--dir <path>` sets the target folder. Defaults to `./<kebab-name>`.
 - `--db <backend>` selects the database backend (`sqlite`, `postgres`, or `mysql`). Defaults to `sqlite`.
+- `--docs <ui>` selects documentation UIs (`swagger`, `scalar`, `redoc`, `all`, or `none`). Defaults to `swagger` (`features = ["openapi", "swagger-ui", "orm", "cache"]`).
 - `--port <port>` sets the default HTTP port in `src/main.rs` and `.env`. Defaults to `3000`.
 - `--resource <Name>` optionally generates a starter resource slice and initial SQL migration. Omitted by default.
 - `--veyrheim-path <path>` points the `veyrheim` dependencies in `Cargo.toml` at a local framework `crates/` directory instead of crates.io.
@@ -97,24 +98,26 @@ veyrheim new acme-api --db mysql
 
 Every generated project includes `dotenvy` and `sea-orm` with the matching SQLx driver (`sqlx-sqlite`, `sqlx-postgres`, or `sqlx-mysql`), writes `DATABASE_URL` into `.env` and `.env.example`, creates `seeds/.gitkeep`, and generates a `tests/api_test.rs` suite that connects to a temporary `.sqlite` file on SQLite or `TEST_DATABASE_URL` and `DATABASE_URL` on PostgreSQL and MySQL rather than an in-memory database. When `--db` is `postgres` or `mysql`, `veyrheim new` also generates a `compose.yaml` using `postgres:17` or `mysql:8.4` with credentials, database name, and port matching `.env` and `.env.example`. When `--resource <Name>` is omitted, `migrations/` contains `.gitkeep`. When `--resource <Name>` is passed, `veyrheim new` also generates `migrations/0001_create_<plural_resource>.sql` with dialect-specific UUID primary keys (`TEXT` on SQLite, `UUID` on PostgreSQL, `BINARY(16)` on MySQL).
 
+After project creation, `veyrheim new` prints startup steps (`cd`, optional `docker compose up -d --wait`, `cargo test`, `veyrheim serve`) under **Next steps** and a separate **Build your API** section (`make:resource`, `make:authenticator`, `make:voter`, `make:hook`, `list`). Generated `README.md` lists run commands under **Running locally** and generator advice under **Build Your API**, omitting `veyrheim make:resource Product`.
+
 ### `veyrheim serve`
 
 `veyrheim serve` (alias `dev`) builds and starts the development server with a built-in filesystem watcher for hot reload.
 
 ```bash title="Run the development server" lineNumbers
-# Start on http://127.0.0.1:3000 with hot reload and open /docs
+# Start on the address configured in BIND_ADDR (or http://127.0.0.1:3000 when unset) and open /docs
 veyrheim serve --open
 
-# Bind a custom port without watching files
+# Override host and port without watching files
 veyrheim serve --host 0.0.0.0 --port 4000 --no-watch
 ```
 
-`veyrheim serve` loads `.env` and `.env.local` and sets `BIND_ADDR` to `{host}:{port}`. Package `.env` files override workspace files, and variables already set in your shell take precedence. By default the watcher monitors `src/`, `Cargo.toml`, `.env`, and `.env.local`. Changes to `.rs`, `Cargo.toml`, `Cargo.lock`, `.env`, `.env.local`, `.sql`, and `.html` files trigger a rebuild, while `target/`, `.git/`, SQLite files, editor swap files, and `.DS_Store` are ignored. If a rebuild fails, the previous server keeps running.
+`veyrheim serve` resolves `BIND_ADDR` from your shell environment, `.env.local`, and `.env` (package files override workspace files), falling back to `127.0.0.1:3000` only when `BIND_ADDR` is unset. `--host` and `--port` override only the component you pass and preserve the unset component from `BIND_ADDR`. On each hot-reload restart, `veyrheim serve` reloads `.env` and `.env.local` so updated environment variables take effect immediately. By default the watcher monitors `src/`, `Cargo.toml`, `.env`, and `.env.local`. Changes to `.rs`, `Cargo.toml`, `Cargo.lock`, `.env`, `.env.local`, `.sql`, and `.html` files trigger a rebuild, while `target/`, `.git/`, SQLite files, editor swap files, and `.DS_Store` are ignored. If a rebuild fails, the previous server keeps running.
 
 `veyrheim serve` accepts these options:
 
-- `--host <addr>` sets the bind address. Defaults to `127.0.0.1`.
-- `--port <port>` sets the bind port. Defaults to `3000`.
+- `--host <addr>` overrides the host in `BIND_ADDR`. Falls back to `127.0.0.1` only when `BIND_ADDR` is unset.
+- `--port <port>` overrides the port in `BIND_ADDR`. Falls back to `3000` only when `BIND_ADDR` is unset.
 - `--no-watch` disables filesystem watching and hot reload.
 - `--open` opens the documentation URL in your default browser once the TCP port accepts connections.
 - `--open-path <path>` sets the URL path opened by `--open`. Defaults to `/docs`.
@@ -161,7 +164,7 @@ veyrheim start --migrate --build --host 0.0.0.0 --port 8080
 - `--database-url <url>` overrides `DATABASE_URL` when `--migrate` is enabled.
 - `--build` compiles the binary automatically when it does not exist yet.
 - `--debug` runs the `debug` profile binary instead of `release`.
-- `--host <addr>` and `--port <port>` override `BIND_ADDR`.
+- `--host <addr>` and `--port <port>` override only the specified host or port in `BIND_ADDR` and preserve the unset component.
 - `-p` or `--package <name>`, `--bin <name>`, and `--project-dir <path>` select the workspace package, binary target, or project directory.
 
 ## Application inspection and debugging
@@ -225,7 +228,7 @@ All 13 `make:*` commands, `migrations:generate`, `new`, and `completions` accept
 
 | Command | Output path (default) | Auto-wires `src/lib.rs` | Key flags |
 | --- | --- | --- | --- |
-| `make:resource [name]` | `src/<snake>/` | Yes (`--no-wire`) | `--path`, `--operations`, `--fields`, `--security`, `--dir`, `--force` |
+| `make:resource [name]` | `src/<snake>/` | Yes (`--no-wire`) | `--path`, `--operations`, `--fields`, `--security`, `--no-migration`, `--no-seeder`, `--no-test`, `--dir`, `--force` |
 | `make:entity [name]` | `src/<snake>/entity/mod.rs` | Pivot modules (`ManyToMany`) | `--table`, `--db`, `--fields`, `--belongs-to` (repeatable), `--dir`, `--force` |
 | `make:mapper [name]` | `src/<snake>/mapper/mod.rs` | No | `--fields`, `--dir`, `--force` |
 | `make:provider [name]` | `src/<snake>/provider/<stem>.rs` | No | `--resource`, `--kind` (`item`, `collection`, `subresource`), `--uri-var`, `--state`, `--dir`, `--force` |
@@ -263,6 +266,14 @@ src/article/
 ├── entity/mod.rs  # SeaORM table model
 └── mapper/mod.rs  # Explicit to_article, article_column, OrmResource, and OrmMutableResource implementations
 ```
+
+In Create mode, `make:resource` also asks one yes/no question (default `Y`) to stage three companion files into the same `FileEditPlan`:
+
+- A dialect-accurate SQL migration (`migrations/<ts>_create_<plural>.sql`).
+- A field-aware SQL seeder (`seeds/<ts>_<snake>.sql`).
+- An HTTP integration test (`tests/<snake>_http.rs`).
+
+Pass `--no-migration`, `--no-seeder`, or `--no-test` to opt out individually.
 
 Add `provider/` or `processor/` modules with `veyrheim make:provider` and `veyrheim make:processor` only when an operation needs custom queries, subresources, or multi-step workflows. `veyrheim make:dto` derives `ApiDto` automatically so generated DTOs emit typed OpenAPI 3.1 schemas and run `garde` validation.
 
@@ -367,7 +378,9 @@ Every `make:*` command stages file creations, in-place modifications, and `src/l
 
 On a TTY without `-y` or `--yes`, the CLI prints a summary table and unified diffs and asks for confirmation before writing. The CLI never overwrites existing creation targets unless you pass `--force`. Pass `-y` or `--yes` to accept previews automatically while keeping interactive wizard prompts enabled.
 
-After `make:resource` or `make:entity` finishes interactively, the CLI offers follow-up actions: **Done** (default), `migrations:diff`, `make:migration`, `make:test`, or `make:seeder`.
+In Create mode, `make:resource` asks one yes/no question (default `Y`) before staging to include a dialect-accurate SQL migration (`migrations/<ts>_create_<plural>.sql`), a field-aware SQL seeder (`seeds/<ts>_<snake>.sql`), and an HTTP integration test (`tests/<snake>_http.rs`) in the same `FileEditPlan`. Opt out individually via `--no-migration`, `--no-seeder`, and `--no-test`.
+
+After `make:resource` update mode or `make:entity` finishes interactively, the CLI keeps offering follow-up actions: **Done** (default), `migrations:diff`, `make:migration`, `make:test`, or `make:seeder`.
 
 ## Database and SQL migrations
 
