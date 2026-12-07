@@ -16,42 +16,28 @@ veyrheim make:resource Book --fields "title:String,summary:Option<String>,publis
 veyrheim migrations:migrate
 ```
 
-To use PostgreSQL or MySQL instead, pass `--db postgres` or `--db mysql` to `veyrheim new` and run `docker compose up -d --wait` before `veyrheim migrations:migrate`. By default, `veyrheim new` enables Swagger UI only (`features = ["openapi", "swagger-ui", "orm", "cache"]`). Pass `--docs` (`swagger`, `scalar`, `redoc`, `all`, or `none`) or use the interactive multi-select to customize documentation UIs.
+To use PostgreSQL or MySQL instead, pass `--db postgres` or `--db mysql` to `veyrheim new` and run `docker compose up -d --wait` before `veyrheim migrations:migrate`. By default, `veyrheim new` scaffolds a batteries-included starter (Scalar + Swagger UI, `config/`, auto-discovered `#[hook]`/`#[authenticator]`/`#[voter]`, a read-only enum resource at `/api/statuses`, and a starter `Item` resource slice with a protected custom `#[api_dto]` action). Pass `--resource Book` to customize the starter resource name, `--minimal` for an empty skeleton, or `--docs` (`swagger`, `scalar`, `redoc`, `all`, or `none`) to customize documentation UIs.
 
 `veyrheim make:resource Book` creates a three-file `src/book/` vertical slice (`mod.rs`, `entity/mod.rs`, `mapper/mod.rs`) with a time-ordered UUID v7 primary key (`id: Uuid`, assigned via `Uuid::now_v7()`), a SeaORM entity, an `OrmResource`/`OrmMutableResource` mapper bound to `OrmProvider<Book>` and `OrmProcessor<Book>`, and wires `Book` into `src/lib.rs`. In Create mode, it also asks one yes/no question (default `Y`) to stage a dialect-accurate SQL migration (`migrations/<ts>_create_books.sql`), a field-aware SQL seeder (`seeds/<ts>_book.sql`), and an HTTP integration test (`tests/book_http.rs`) into the same `FileEditPlan` (opt out individually via `--no-migration`, `--no-seeder`, and `--no-test`). `veyrheim migrations:migrate` then creates `bookstore_api.sqlite` and applies the staged migration.
 
 ## 2. Declare the API resource contract
 
-Open `src/book/mod.rs`. The resource struct declares only the public JSON-LD contract and carries zero database attributes:
+Open `src/book/mod.rs`. The resource struct declares only the public JSON-LD contract and carries zero database attributes. `#[api_resource(...)]` automatically derives `Debug`, `Clone`, `Default`, `garde::Validate` + `#[garde(allow_unvalidated)]`, expands `orm` to `OrmProvider<Book>` and `OrmProcessor<Book>`, and infers `id` as the identifier:
 
 ```rust title="src/book/mod.rs" lineNumbers
 use rust_decimal::Decimal;
 use uuid::Uuid;
-use veyrheim::ApiResource;
+use veyrheim::api_resource;
 
-use self::processor::{CreateBookProcessor, DeleteBookProcessor, UpdateBookProcessor};
-use self::provider::{BookCollectionProvider, BookItemProvider};
-
-#[derive(ApiResource, garde::Validate, Default, Clone, Debug)]
-#[garde(allow_unvalidated)]
-#[api(
-    short_name = "Book",
+#[api_resource(
     path = "/api/books",
     types = ["https://schema.org/Book"],
+    orm,
     pagination(items_per_page = 30, max_items_per_page = 100, client_items_per_page = true),
     order(title = "asc"),
-    validate,
-    operations(
-        get(provider = BookItemProvider),
-        get_collection(provider = BookCollectionProvider),
-        post(processor = CreateBookProcessor),
-        put(provider = BookItemProvider, processor = UpdateBookProcessor),
-        patch(provider = BookItemProvider, processor = UpdateBookProcessor),
-        delete(provider = BookItemProvider, processor = DeleteBookProcessor),
-    ),
+    operations(get, get_collection, post, put, patch, delete),
 )]
 pub struct Book {
-    #[api(read, identifier)]
     pub id: Uuid,
     #[api(read, write, filter(search = "partial", case_insensitive), sortable, iri = "https://schema.org/name")]
     #[garde(length(min = 1, max = 255))]
@@ -65,7 +51,7 @@ pub struct Book {
 }
 ```
 
-At compile time, `#[derive(ApiResource)]` generates `Book::METADATA`, typed DTOs (`BookRead`, `BookWrite`, and `BookPatch`), `BookFilterable`, `BookFilters`, and static assertions verifying that every declared provider and processor implements the required trait for `Book`.
+At compile time, `#[api_resource]` expands `#[derive(ApiResource)]`, generating `Book::METADATA`, typed DTOs (`BookRead`, `BookWrite`, and `BookPatch`), `BookFilterable`, `BookFilters`, `inventory` auto-discovery registration, and static assertions verifying that every declared provider and processor implements the required trait for `Book`.
 
 ## 3. Implement explicit providers and processors
 
@@ -147,40 +133,26 @@ For details on `book_column` and exhaustive column coverage, see [Filters and so
 
 ## 4. Wire the application
 
-Mount all API routes under `/api` in `src/lib.rs`, register shared state with `.state(db)`, register each resource with `.resource::<Book>()`, and call `.build()?`:
+`veyrheim new` generates `config/veyrheim.toml` and `config/openapi.toml` for prefix, OpenAPI metadata, documentation UIs, health checks, and caching, while `src/lib.rs` discovers modules and autowires all resources and services automatically:
 
 ```rust title="src/lib.rs" lineNumbers
-pub mod book;
+veyrheim::discover_modules!();
 
 use sea_orm::DatabaseConnection;
-use veyrheim::openapi::OpenApiInfo;
-use veyrheim::{App, BuildError, BuiltApp};
+use veyrheim::{App, BuiltApp};
 
-use crate::book::Book;
-
-pub fn build_app(db: DatabaseConnection) -> Result<BuiltApp, BuildError> {
-    App::new()
-        .prefix("/api")
-        .openapi_info(OpenApiInfo::new("Bookstore API", "0.1.0"))
-        .docs("/docs")
-        .state(db)
-        .resource::<Book>()
-        .build()
+pub fn build_app(db: DatabaseConnection) -> Result<BuiltApp, Box<dyn std::error::Error>> {
+    Ok(App::auto()?.state(db).build()?)
 }
 ```
 
-Enable `"redoc"` or `"scalar"` in `Cargo.toml` (or select them with `veyrheim new --docs`) to mount `.redoc("/redoc")` and `.scalar("/scalar")`. OpenAPI 3.1 omits the Hydra Entrypoint (`GET /` and `HydraEntrypoint`) by default while keeping the runtime route active. Call `OpenApiInfo::with_entrypoint()` to include it.
+Configure documentation UIs (`swagger`, `redoc`, `scalar`) and OpenAPI metadata in `config/veyrheim.toml` and `config/openapi.toml` (see [Configuration and autowiring](/docs/core/configuration-and-autowiring)). OpenAPI 3.1 omits the Hydra Entrypoint (`GET /` and `HydraEntrypoint`) by default while keeping the runtime route active; set `entrypoint = true` in `config/openapi.toml` or call `OpenApiInfo::with_entrypoint()` to include it.
 
-In `src/main.rs`, call `app.handle_cli_hook().await?` before binding `TcpListener` so `veyrheim route:list` and `veyrheim about` can inspect your compiled routes without booting a server:
+In `src/main.rs`, `app.serve().await?` handles `veyrheim-cli` introspection and cache-purge hooks before binding the configured address:
 
 ```rust title="src/main.rs" lineNumbers
 let app = bookstore_api::build_app(db)?;
-if app.handle_cli_hook().await? {
-    return Ok(());
-}
-
-let listener = TcpListener::bind(&addr).await?;
-axum::serve(listener, app.into_router()).await?;
+app.serve().await?;
 ```
 
 <Callout title="Fail-fast startup validation" type="info">

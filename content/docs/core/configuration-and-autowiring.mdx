@@ -1,0 +1,170 @@
+---
+title: Configuration and autowiring
+description: Configure your API declaratively in TOML config/ files, discover modules automatically, and autowire resources, authenticators, security voters, and lifecycle hooks via compile-time interface tagging.
+---
+
+Veyrheim pairs declarative TOML configuration in `config/` with compile-time autowiring so your `src/lib.rs` and `src/main.rs` stay small even in large multi-resource APIs.
+
+## Declarative `config/` directory
+
+Both the `config` and `auto-discovery` features are enabled by default on `veyrheim`. Calling `App::auto()` loads TOML files from `config/` (falling back to `$CARGO_MANIFEST_DIR/config` when running inside a Cargo workspace):
+
+1. `config/veyrheim.toml` (base settings)
+2. Any sibling `*.toml` section files in alphabetical order, such as `config/openapi.toml` or `config/cache.toml` (files named after a known top-level section automatically nest under that section)
+3. `config/veyrheim.<APP_ENV>.toml` when `VEYRHEIM_ENV` or `APP_ENV` is set
+4. `config/veyrheim.local.toml` for local developer overrides
+
+Every string value supports `${ENV_VAR}` and `${ENV_VAR:-default}` interpolation (`$$` escapes a literal `$`). Missing required environment variables fail fast at startup with `ConfigError::MissingEnvVar`.
+
+```toml title="config/veyrheim.toml" lineNumbers
+[app]
+prefix = "/api"
+root_redirect = "/api/scalar"
+
+[server]
+bind = "${BIND_ADDR:-127.0.0.1:3000}"
+
+[docs]
+swagger = "/docs"
+redoc = "/redoc"
+scalar = "/scalar"
+
+[docs.scalar_config]
+theme = "saturn"
+layout = "modern"
+show_sidebar = true
+default_http_client_target = "js"
+default_http_client_key = "fetch"
+title_suffix = " — Interactive API Reference"
+
+[health]
+path = "/health"
+service = "korsholm-api"
+tag = "Operations"
+
+[cache]
+purger = "in_memory"
+```
+
+```toml title="config/openapi.toml" lineNumbers
+title = "Korsholm Atelier Commerce API"
+version = "0.7.0"
+description_file = "api_description.md"
+terms_of_service = "https://korsholm.studio/terms"
+entrypoint = true
+entrypoint_tag = "Discovery"
+
+[contact]
+name = "API Engineering"
+email = "api@korsholm.studio"
+
+[logo]
+url = "https://raw.githubusercontent.com/Veyrheim/brand/main/svg/veyrheim-logo-light.svg"
+alt_text = "Korsholm Atelier API"
+
+[[servers]]
+url = "http://127.0.0.1:3000"
+description = "Local development"
+
+[[tags]]
+name = "Catalog"
+description = "Browse ready-to-wear garments and departments."
+
+[[tag_groups]]
+name = "Storefront"
+tags = ["Catalog", "Inventory"]
+
+[[security_schemes]]
+name = "bearerAuth"
+type = "bearer_jwt"
+```
+
+When `[health]` is configured, Veyrheim mounts `GET /health` returning `{ "status": "ok", "service": "...", "version": "..." }` and registers both `/health` and the `HealthStatus` schema in OpenAPI 3.1 automatically.
+
+## Module discovery and minimal bootstrap
+
+Add a 3-line `build.rs` so Cargo re-runs compilation whenever files or folders are added to `src/`:
+
+```rust title="build.rs" lineNumbers
+fn main() {
+    println!("cargo:rerun-if-changed=src");
+}
+```
+
+Then invoke `veyrheim::discover_modules!()` and `App::auto()` in `src/lib.rs`:
+
+```rust title="src/lib.rs" lineNumbers
+veyrheim::discover_modules!();
+
+use sea_orm::DatabaseConnection;
+use veyrheim::{App, BuiltApp};
+
+pub fn build_app(db: DatabaseConnection, jwt: JwtConfig) -> Result<BuiltApp, Box<dyn std::error::Error>> {
+    Ok(App::auto()?.state(db).state(jwt).build()?)
+}
+```
+
+In `src/main.rs`, `BuiltApp::serve()` runs `veyrheim-cli` introspection/cache-purge hooks, binds the configured `server.bind` address, and starts Axum:
+
+```rust title="src/main.rs" lineNumbers
+let app = my_api::build_app(db, jwt)?;
+app.serve().await?;
+```
+
+<Callout title="Explicit registration stays supported" type="info">
+You can opt out of `discover_modules!()` with explicit `pub mod` declarations, load a specific config file with `App::from_config("config/custom.toml")`, or disable discovery with `auto_discover = false` under `[app]`. Explicit `.resource::<R>()`, `.authenticator(...)`, `.voter(...)`, and `.hook(...)` calls always work and take precedence over discovered entries.
+</Callout>
+
+## Interface-tagged service autowiring
+
+Apply `#[authenticator]`, `#[voter]`, and `#[hook]` directly to trait `impl` blocks (mirroring `#[provider]` and `#[processor]`). Each macro generates the backing struct, `const fn new(...)`, `App::state(...)` dependency injection, and compile-time `inventory` registration:
+
+```rust title="src/jwt_authenticator.rs" lineNumbers
+use veyrheim::{ApiError, AuthRequest, Authenticator, Principal, authenticator};
+
+#[authenticator(jwt: JwtConfig)]
+impl Authenticator for JwtAuthenticator {
+    fn authenticate(
+        &self,
+        request: &AuthRequest,
+    ) -> impl std::future::Future<Output = Result<Option<Principal>, ApiError>> + Send {
+        // `&self.jwt` is injected automatically from `App::state(jwt)` at build time.
+        std::future::ready(Ok(None))
+    }
+}
+```
+
+```rust title="src/ownership_voter.rs" lineNumbers
+use veyrheim::{Principal, SecurityVoter, Vote, voter};
+
+#[voter]
+impl SecurityVoter for OwnershipVoter {
+    fn supports(&self, attribute: &str, resource_type: &'static str) -> bool {
+        attribute == "OWNERSHIP_ACCESS" && resource_type == "Order"
+    }
+
+    async fn vote(
+        &self,
+        _attribute: &str,
+        _subject: Option<&(dyn std::any::Any + Send + Sync)>,
+        _previous_data: Option<&(dyn std::any::Any + Send + Sync)>,
+        user: Option<&Principal>,
+    ) -> Vote {
+        if user.is_some() { Vote::Granted } else { Vote::Denied }
+    }
+}
+```
+
+```rust title="src/audit_hook.rs" lineNumbers
+use veyrheim::{ApiError, HookEvent, LifecycleHook, hook};
+
+#[hook(priority = 10)]
+impl LifecycleHook for AuditHook {
+    async fn on_event(&self, event: &HookEvent<'_>) -> Result<(), ApiError> {
+        tracing::info!(operation = event.operation.name, "lifecycle event");
+        Ok(())
+    }
+}
+```
+
+Hooks run from highest `priority` to lowest (breaking ties alphabetically by Rust type name). If any discovered service requires a state type missing from `App::state(...)`, `App::build()` fails immediately with `BuildError::MissingServiceState`. If multiple `#[authenticator]` services are linked without an explicit `.authenticator(...)` override, `App::build()` returns `BuildError::MultipleAuthenticators`.

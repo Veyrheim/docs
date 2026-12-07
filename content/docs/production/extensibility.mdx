@@ -76,7 +76,7 @@ impl LifecycleHook for ReadOnlyModeHook {
 }
 ```
 
-Register one or more hooks on `App`.
+Annotate `impl LifecycleHook for TracingLifecycleHook` with `#[veyrheim::hook]` (or `#[veyrheim::hook(priority = 10, db: DatabaseConnection)]`) to inject shared state and auto-register hooks in priority order via `App::auto()` or `App::discover()`. You can also register one or more hooks explicitly on `App`:
 
 ```rust title="src/lib.rs" lineNumbers
 use veyrheim::App;

@@ -71,16 +71,19 @@ Use `new`, `serve`, `build`, and `start` to create, run, compile, and launch a V
 
 ### `veyrheim new`
 
-`veyrheim new` creates a project wired with `BuiltApp::handle_cli_hook()`, OpenAPI 3.1, Swagger UI (`/docs`) by default, `.env`, `.env.example`, and a `veyrheim::test` integration test. By default, `Cargo.toml` enables `features = ["openapi", "swagger-ui", "orm", "cache"]` and creates an empty API with `migrations/.gitkeep` and `seeds/.gitkeep` ready for `veyrheim make:resource`.
+`veyrheim new` scaffolds a ready-to-run Veyrheim API showcasing declarative TOML `config/`, compile-time module discovery (`build.rs` + `veyrheim::discover_modules!()`), interface-tagged autowiring (`#[hook]`, `#[authenticator]`, `#[voter]`), a zero-DB enum resource (`src/status.rs`), and a starter CRUD resource slice (`Item` by default, or `--resource <Name>`) with a protected custom `#[api_dto]` action (`POST /api/.../{id}/rename`), `garde` validation, HTTP caching, Scalar + Swagger UI (`features = ["openapi", "swagger-ui", "scalar", "orm", "cache"]`), `/health`, root redirect (`/` to `/api/scalar`), `.env`, `.env.example`, and an end-to-end `veyrheim::test` integration suite. Pass `--minimal` to scaffold a clean empty skeleton without starter resources or example services.
 
-Run `veyrheim new` without arguments in a terminal to use the interactive wizard for the project name, database backend (`sqlite`, `postgres`, or `mysql`), documentation UIs (multi-select), and default HTTP port. The wizard does not prompt for a starter resource. Pass flags directly to skip prompts:
+Run `veyrheim new` without arguments in a terminal to use the interactive wizard for the project name, database backend (`sqlite`, `postgres`, or `mysql`), documentation UIs (multi-select defaulting to Swagger UI + Scalar), and default HTTP port. Pass flags directly to skip prompts:
 
 ```bash title="Create a new project" lineNumbers
-# SQLite project (default backend) with Swagger UI, SeaORM, .env, and .env.example
+# Batteries-included SQLite project (default) with Scalar + Swagger UI, config/, starter resource, and autowired services
 veyrheim new acme-api
 
-# PostgreSQL project with a matching compose.yaml (postgres:17) and Scalar + ReDoc
-veyrheim new acme-api --db postgres --port 4000 --docs scalar,redoc
+# Minimal empty project without starter resources or example services
+veyrheim new acme-api --minimal
+
+# PostgreSQL project with a matching compose.yaml (postgres:17), custom starter resource, and Scalar + ReDoc
+veyrheim new acme-api --db postgres --resource Book --port 4000 --docs scalar,redoc
 
 # MySQL project with a matching compose.yaml (mysql:8.4) and all documentation UIs
 veyrheim new acme-api --db mysql --docs all
@@ -90,13 +93,14 @@ veyrheim new acme-api --db mysql --docs all
 
 - `--dir <path>` sets the target folder. Defaults to `./<kebab-name>`.
 - `--db <backend>` selects the database backend (`sqlite`, `postgres`, or `mysql`). Defaults to `sqlite`.
-- `--docs <ui>` selects documentation UIs (`swagger`, `scalar`, `redoc`, `all`, or `none`). Defaults to `swagger` (`features = ["openapi", "swagger-ui", "orm", "cache"]`).
-- `--port <port>` sets the default HTTP port in `src/main.rs` and `.env`. Defaults to `3000`.
-- `--resource <Name>` optionally generates a starter resource slice and initial SQL migration. Omitted by default.
+- `--docs <ui>` selects documentation UIs (`swagger`, `scalar`, `redoc`, `all`, or `none`). Defaults to `swagger,scalar` (`features = ["openapi", "swagger-ui", "scalar", "orm", "cache"]`).
+- `--port <port>` sets the default HTTP port in `config/veyrheim.toml` and `.env`. Defaults to `3000`.
+- `--resource <Name>` sets the starter resource name (defaults to `Item`; ignored when `--minimal` is passed).
+- `--minimal` omits starter resources and example services, leaving `migrations/.gitkeep` and a minimal smoke test.
 - `--veyrheim-path <path>` points the `veyrheim` dependencies in `Cargo.toml` at a local framework `crates/` directory instead of crates.io.
 - `--force` overwrites existing files.
 
-Every generated project includes `dotenvy` and `sea-orm` with the matching SQLx driver (`sqlx-sqlite`, `sqlx-postgres`, or `sqlx-mysql`), writes `DATABASE_URL` into `.env` and `.env.example`, creates `seeds/.gitkeep`, and generates a `tests/api_test.rs` suite that connects to a temporary `.sqlite` file on SQLite or `TEST_DATABASE_URL` and `DATABASE_URL` on PostgreSQL and MySQL rather than an in-memory database. When `--db` is `postgres` or `mysql`, `veyrheim new` also generates a `compose.yaml` using `postgres:17` or `mysql:8.4` with credentials, database name, and port matching `.env` and `.env.example`. When `--resource <Name>` is omitted, `migrations/` contains `.gitkeep`. When `--resource <Name>` is passed, `veyrheim new` also generates `migrations/0001_create_<plural_resource>.sql` with dialect-specific UUID primary keys (`TEXT` on SQLite, `UUID` on PostgreSQL, `BINARY(16)` on MySQL).
+Every generated project includes `dotenvy` and `sea-orm` with the matching SQLx driver (`sqlx-sqlite`, `sqlx-postgres`, or `sqlx-mysql`), writes `DATABASE_URL` into `.env` and `.env.example`, creates `config/{veyrheim.toml,openapi.toml,api_description.md}`, `build.rs`, and `seeds/.gitkeep`, and generates a `tests/api_test.rs` suite that connects to a temporary `.sqlite` file on SQLite or `TEST_DATABASE_URL` and `DATABASE_URL` on PostgreSQL and MySQL rather than an in-memory database. When `--db` is `postgres` or `mysql`, `veyrheim new` also generates a `compose.yaml` using `postgres:17` or `mysql:8.4` with credentials, database name, and port matching `.env` and `.env.example`. When `--minimal` is passed, `migrations/` contains `.gitkeep`; otherwise `veyrheim new` generates `migrations/0001_create_<plural_resource>.sql` with dialect-specific UUID primary keys (`TEXT` on SQLite, `UUID` on PostgreSQL, `BINARY(16)` on MySQL).
 
 After project creation, `veyrheim new` prints startup steps (`cd`, optional `docker compose up -d --wait`, `cargo test`, `veyrheim serve`) under **Next steps** and a separate **Build your API** section (`make:resource`, `make:authenticator`, `make:voter`, `make:hook`, `list`). Generated `README.md` lists run commands under **Running locally** and generator advice under **Build Your API**, omitting `veyrheim make:resource Product`.
 

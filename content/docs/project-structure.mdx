@@ -7,18 +7,24 @@ Veyrheim organizes applications into vertical resource slices. Each API resource
 
 ## Generated application layout
 
-Running `veyrheim new acme-api --db postgres` creates an empty API layout with a matching `compose.yaml`:
+Running `veyrheim new acme-api --db postgres` creates a batteries-included API layout with `config/`, auto-discovered starter services, a starter `Item` resource slice, and a matching `compose.yaml` (pass `--minimal` to omit the starter resource and example services):
 
 <Files>
   <Folder name="acme-api" defaultOpen>
     <File name="Cargo.toml" />
+    <File name="build.rs" />
     <File name=".env" />
     <File name=".env.example" />
     <File name=".gitignore" />
     <File name="README.md" />
     <File name="compose.yaml" />
+    <Folder name="config" defaultOpen>
+      <File name="veyrheim.toml" />
+      <File name="openapi.toml" />
+      <File name="api_description.md" />
+    </Folder>
     <Folder name="migrations" defaultOpen>
-      <File name=".gitkeep" />
+      <File name="0001_create_items.sql" />
     </Folder>
     <Folder name="seeds">
       <File name=".gitkeep" />
@@ -26,6 +32,20 @@ Running `veyrheim new acme-api --db postgres` creates an empty API layout with a
     <Folder name="src" defaultOpen>
       <File name="lib.rs" />
       <File name="main.rs" />
+      <File name="audit_hook.rs" />
+      <File name="authenticator.rs" />
+      <File name="access_voter.rs" />
+      <File name="status.rs" />
+      <Folder name="item">
+        <File name="mod.rs" />
+        <File name="actions.rs" />
+        <Folder name="entity">
+          <File name="mod.rs" />
+        </Folder>
+        <Folder name="mapper">
+          <File name="mod.rs" />
+        </Folder>
+      </Folder>
     </Folder>
     <Folder name="tests" defaultOpen>
       <File name="api_test.rs" />
@@ -33,7 +53,7 @@ Running `veyrheim new acme-api --db postgres` creates an empty API layout with a
   </Folder>
 </Files>
 
-Using `--db sqlite` (the default) omits `compose.yaml`. Using `--db mysql` generates a `mysql:8.4` `compose.yaml` instead of `postgres:17`. By default, `veyrheim new` enables Swagger UI only (`features = ["openapi", "swagger-ui", "orm", "cache"]`). Pass `--docs` (`swagger`, `scalar`, `redoc`, `all`, or `none`) or use the interactive multi-select to change documentation UIs. Generated `README.md` lists local run commands under **Running locally** and generator commands (`make:resource`, `make:authenticator`, `make:voter`, `make:hook`, `list`) under **Build Your API**. You can also pass the optional `--resource <Name>` flag to `veyrheim new` if you want a starter resource slice generated immediately.
+Using `--db sqlite` (the default) omits `compose.yaml`. Using `--db mysql` generates a `mysql:8.4` `compose.yaml` instead of `postgres:17`. By default, `veyrheim new` enables Scalar + Swagger UI (`features = ["openapi", "swagger-ui", "scalar", "orm", "cache"]`) and redirects `/` to `/api/scalar`. Pass `--docs` (`swagger`, `scalar`, `redoc`, `all`, or `none`) to change documentation UIs, `--resource <Name>` to rename the starter resource, or `--minimal` to generate an empty skeleton.
 
 ## Adding a resource slice
 
@@ -55,7 +75,7 @@ Running `veyrheim make:resource Product --fields "name:String,stock:i32"` in Cre
 
 Keeping each resource in its own module tree keeps persistence boundaries visible at the filesystem level:
 
-- **`src/<resource>/mod.rs`** defines the `#[derive(ApiResource)]` struct, its `#[api(...)]` attributes, and its `#[garde(...)]` rules. It never imports database tables or column enums. Standard CRUD operations bind to `OrmProvider<Product>` and `OrmProcessor<Product>`.
+- **`src/<resource>/mod.rs`** defines the `#[api_resource(...)]` struct, its API attributes, and its `#[garde(...)]` rules. It never imports database tables or column enums. Standard CRUD operations use `orm` (`OrmProvider<Product>` and `OrmProcessor<Product>`).
 - **`src/<resource>/entity/mod.rs`** holds the SeaORM `DeriveEntityModel` row model and table relations. You can rename database columns or split tables here without changing the public API struct.
 - **`src/<resource>/mapper/mod.rs`** implements `OrmResource` and `OrmMutableResource`: it translates rows into API resources (`to_product`), maps `{Resource}Filterable` variants to SeaORM columns (`product_column`), optionally customizes collection `base_query`, and builds SeaORM `ActiveModel` values for `POST`/`PUT`/`PATCH`.
 - **`src/<resource>/provider/` and `src/<resource>/processor/` (optional)** are added with `veyrheim make:provider` or `veyrheim make:processor` only when an operation needs custom subresources, transactions, domain workflows, or non-SQL logic (such as `examples/korsholm-api/src/order/workflow.rs` or `examples/korsholm-api/src/product/provider.rs`).
@@ -66,8 +86,10 @@ Non-SQL resources drop `entity/` and `mapper/` completely, keeping only `mod.rs`
 
 Veyrheim splits application assembly from binary startup across two files:
 
-- **`src/lib.rs`** exports `init_db` and `build_app`, returning `Result<BuiltApp, BuildError>`. Putting `build_app` in the library crate lets `tests/api_test.rs` construct the exact production router in-process.
-- **`src/main.rs`** initializes `tracing_subscriber`, loads `.env.local` and `.env` with `dotenvy`, reads `BIND_ADDR` and the required `DATABASE_URL` environment variable, connects to the database, builds the app, checks `app.handle_cli_hook().await?`, and serves `app.into_router()` with `axum::serve`.
+- **`config/`** holds declarative TOML configuration (`veyrheim.toml`, `openapi.toml`, and optional environment/local overrides) loaded automatically by `App::auto()`.
+- **`build.rs`** emits `cargo:rerun-if-changed=src` so Cargo automatically recompiles whenever a new resource or service file is dropped into `src/`.
+- **`src/lib.rs`** invokes `veyrheim::discover_modules!()` and exports `init_db` and `build_app` (`App::auto()?.state(db).build()`). Putting `build_app` in the library crate lets `tests/api_test.rs` construct the exact production router in-process.
+- **`src/main.rs`** initializes `tracing_subscriber`, loads `.env.local` and `.env` with `dotenvy`, connects to `DATABASE_URL`, builds the app, and calls `app.serve().await?` (which runs `BuiltApp::handle_cli_hook()` before binding and serving Axum).
 
 <Callout title="Keep app.handle_cli_hook() in main.rs" type="info">
 `BuiltApp::handle_cli_hook()` intercepts internal manifest and cache-purge flags invoked by the `veyrheim` CLI. Keeping it before `TcpListener::bind` lets `veyrheim route:list`, `veyrheim about`, `veyrheim debug:resource`, and `veyrheim cache:purge` inspect your compiled application without opening a network port.

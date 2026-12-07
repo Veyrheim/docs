@@ -85,7 +85,7 @@ impl Authenticator for JwtAuthenticator {
 }
 ```
 
-Register your authenticator and any custom voters on `App`.
+Annotate `impl Authenticator for JwtAuthenticator` with `#[veyrheim::authenticator(jwt: JwtConfig)]` and `impl SecurityVoter for DocOwnerVoter` with `#[veyrheim::voter]` to inject shared state from `App::state(...)` and auto-register both services when using `App::auto()` or `App::discover()`. You can also register authenticators and voters explicitly on `App`:
 
 ```rust title="src/lib.rs" lineNumbers
 use veyrheim::App;

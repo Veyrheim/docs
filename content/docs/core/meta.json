@@ -2,6 +2,7 @@
   "title": "Core Concepts",
   "pages": [
     "resources",
+    "configuration-and-autowiring",
     "providers-and-processors",
     "operations"
   ]

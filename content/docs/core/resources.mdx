@@ -1,44 +1,32 @@
 ---
 title: API resources
-description: "Declare pure JSON-LD resource contracts with #[derive(ApiResource)], typed DTOs, serialization groups, name converters, and read-only enum resources."
+description: "Declare pure JSON-LD resource contracts with #[api_resource], #[api_dto], typed DTOs, serialization groups, name converters, and read-only enum resources."
 ---
 
 An API resource describes only the public JSON-LD contract for an entity in your API. Resource structs never carry database table names, ORM relations, or object-mapper attributes.
 
 ## Declaring a struct resource
 
-Annotate a named-field struct with `#[derive(ApiResource)]` and `#[api(...)]`:
+Annotate a named-field struct with `#[api_resource(...)]`. The attribute macro automatically derives `Debug`, `Clone`, `Default`, and `ApiResource`, injects `garde::Validate` and `#[garde(allow_unvalidated)]` whenever `#[garde(...)]` rules appear, expands `orm` (or `orm = "read"`) to generic ORM handlers, infers `id` as `#[api(read, identifier)]`, and registers the resource for compile-time discovery:
 
 ```rust title="src/book/mod.rs" lineNumbers
 use chrono::{DateTime, Utc};
 use rust_decimal::Decimal;
 use uuid::Uuid;
-use veyrheim::{ApiResource, Iri};
+use veyrheim::{Iri, api_resource};
 
 use crate::author::Author;
-use self::processor::{CreateBookProcessor, DeleteBookProcessor, UpdateBookProcessor};
-use self::provider::{BookCollectionProvider, BookItemProvider};
 
-#[derive(ApiResource, garde::Validate, Default, Clone, Debug)]
-#[garde(allow_unvalidated)]
-#[api(
-    short_name = "Book",
+#[api_resource(
     path = "/api/books",
     types = ["https://schema.org/Book"],
     description = "A book available in the bookstore catalog.",
+    orm,
     pagination(items_per_page = 30, max_items_per_page = 100, client_items_per_page = true),
     order(title = "asc"),
-    operations(
-        get(provider = BookItemProvider),
-        get_collection(provider = BookCollectionProvider),
-        post(processor = CreateBookProcessor),
-        put(provider = BookItemProvider, processor = UpdateBookProcessor),
-        patch(provider = BookItemProvider, processor = UpdateBookProcessor),
-        delete(provider = BookItemProvider, processor = DeleteBookProcessor),
-    ),
+    operations(get, get_collection, post, put, patch, delete),
 )]
 pub struct Book {
-    #[api(read, identifier)]
     pub id: Uuid,
 
     #[api(read, write, filter(search = "partial", case_insensitive), sortable, iri = "https://schema.org/name")]
@@ -58,6 +46,8 @@ pub struct Book {
     pub published_at: DateTime<Utc>,
 }
 ```
+
+The lower-level `#[derive(ApiResource)]` + `#[api(...)]` form remains supported whenever you want explicit control over derives. For custom operation payloads, use `#[api_dto(input)]`, `#[api_dto(output)]`, or `#[api_dto]` to inject `Debug`, `Clone`, Serde derives, `ApiDto`, and automatic `garde::Validate` + `#[garde(allow_unvalidated)]`.
 
 `#[derive(ApiResource)]` enforces three rules at compile time:
 

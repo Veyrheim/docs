@@ -7,7 +7,9 @@ With the `openapi` Cargo feature (enabled by default on `veyrheim`), Veyrheim ge
 
 ## OpenAPI 3.1 specification
 
-Call `App::docs("/docs")` to serve the generated OpenAPI 3.1 JSON document at `{prefix}/docs.json` with `Content-Type: application/json`. Configure the top-level `info` block and `components.securitySchemes` with `OpenApiInfo`.
+The recommended way to configure OpenAPI 3.1 metadata, servers, tags, `x-logo`, `x-tagGroups`, security schemes, Scalar styling, and `/health` is declaratively in `config/veyrheim.toml` and `config/openapi.toml` via `App::auto()` (see [Configuration and autowiring](/docs/core/configuration-and-autowiring) and `examples/korsholm-api/config/`).
+
+You can also configure everything programmatically in Rust using `OpenApiInfo` and `App::docs("/docs")`, which serves the generated OpenAPI 3.1 JSON document at `{prefix}/docs.json` with `Content-Type: application/json`:
 
 ```rust title="src/lib.rs" lineNumbers
 use veyrheim::openapi::OpenApiInfo;
@@ -53,6 +55,8 @@ let built = App::new()
 - `.with_entrypoint_tag(name)` tags the Hydra Entrypoint operation when `.with_entrypoint()` is enabled. Calling `App::disable_entrypoint()` hides the entrypoint in OpenAPI automatically.
 - `.with_bearer_jwt_auth(name)` adds an HTTP Bearer JWT scheme in `components.securitySchemes`.
 - `.with_api_key_header(name, header_name)` adds an API key header scheme in `components.securitySchemes`.
+- `.with_logo(url, alt_text)` sets `info.x-logo` for ReDoc and Scalar.
+- `.with_tag_group(name, tags)` appends sidebar groups to top-level `x-tagGroups`.
 - `.with_security_scheme(name, scheme)` registers any custom `utoipa::openapi::security::SecurityScheme`.
 
 The generated OpenAPI 3.1 document includes:
